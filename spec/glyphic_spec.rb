@@ -230,6 +230,15 @@ RSpec.describe Glyphic do
     expect(image.bytes).to eq(expected.bytes)
   end
 
+  it "wraps Japanese text between characters but keeps punctuation with its neighbor" do
+    font = Glyphic::Font.new({}, line_height: 2, ascent: 2)
+    wrap = ->(text, width) { Glyphic::Layout.lines(text, font, width: width, wrap: :word) }
+
+    expect(wrap.call("今日は、「晴れ」です。", 4)).to eq(%w[今日は、 「晴れ」 です。])
+    expect(wrap.call("今日は、晴れ", 3)).to eq(%w[今日 は、晴 れ])
+    expect(wrap.call("Rubyで描く word", 5)).to eq(["Rubyで", "描く", "word"])
+  end
+
   it "does not insert blank lines when a run of spaces wraps" do
     expect(Glyphic::Layout.lines("AAA   BBB", Glyphic.default, width: 18, wrap: :word)).to eq(%w[AAA BBB])
     expect(Glyphic::Layout.lines("  AA\n\nB", Glyphic.default, width: 24, wrap: :word)).to eq(["  AA", "", "B"])

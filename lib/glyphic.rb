@@ -648,6 +648,13 @@ module Glyphic
   end
 
   module Layout
+    # Chinese and Japanese text has no spaces, so a line can break beside any character that is not listed here.
+    IDEOGRAPHIC = '\p{Han}\p{Hiragana}\p{Katakana}\u3000-\u303F\u30FB\u30FC\uFF00-\uFF65'
+    NO_LINE_START = '、。，．・：；？！）」』】〕〉》］｝ー々ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ\)\]\}'
+    NO_LINE_END = '（「『【〔〈《［｛\(\[\{'
+    WORD_BREAK = /(?<=\s)|(?=\s)|(?:(?<=[#{IDEOGRAPHIC}])|(?=[#{IDEOGRAPHIC}]))(?<![#{NO_LINE_END}])(?![#{NO_LINE_START}])/
+    private_constant :IDEOGRAPHIC, :NO_LINE_START, :NO_LINE_END, :WORD_BREAK
+
     module_function
 
     def width(text, font)
@@ -665,13 +672,18 @@ module Glyphic
         expanded = raw.gsub("\t", " " * tab_width)
         if width && wrap&.to_sym == :word
           current = +""
+          current_width = 0
           continued = false
-          expanded.split(/(?<=\s)|(?=\s)/).each do |chunk|
-            if !current.empty? && Layout.width(current, font) + Layout.width(chunk, font) > width
+          expanded.split(WORD_BREAK).each do |chunk|
+            chunk_width = Layout.width(chunk, font)
+            if !current.empty? && current_width + chunk_width > width
               result << current.rstrip
               current = chunk.lstrip
+              current_width = current.length == chunk.length ? chunk_width : Layout.width(current, font)
               continued = true
             elsif !(continued && current.empty? && chunk.strip.empty?)
+              current_width += font.kerning(current[-1], chunk[0]) unless current.empty?
+              current_width += chunk_width
               current << chunk
             end
           end
