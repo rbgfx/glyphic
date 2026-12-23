@@ -816,8 +816,8 @@ module Glyphic
       font && font.equal?(@fonts.find { |candidate| candidate.glyph?(right) }) ? font.kerning(left, right) : 0
     end
 
-    def draw(target, x, y, text, **options)
-      Renderer.draw(self, target, x, y, text, **options)
+    def draw(target, x, y, text, color: [255, 255, 255, 255], **options)
+      Renderer.draw(self, target, x, y, text, color: color, **options)
     end
 
     def measure(text)

@@ -140,6 +140,14 @@ RSpec.describe Glyphic do
     expect(font.glyph("0").alpha.bytes.count(&:positive?)).to be > font.glyph("1").alpha.bytes.count(&:positive?)
   end
 
+  it "draws white text by default through a font chain" do
+    direct, chained = Array.new(2) { Tessel::Image.new(20, 12) }
+    Glyphic.default.draw(direct, 1, 1, "Ab")
+    Glyphic::Chain.new(Glyphic.default).draw(chained, 1, 1, "Ab")
+
+    expect(chained.bytes).to eq(direct.bytes)
+  end
+
   it "wraps words and renders chained fonts" do
     font = Glyphic.default
     lines = Glyphic::Layout.lines("AAAA BBBB", font, width: 20, wrap: :word)
