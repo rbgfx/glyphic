@@ -13,12 +13,12 @@
 
 ***
 
-Glyphic loads BDF bitmap fonts and TrueType outlines, measures UTF-8 text, and draws it onto Tessel RGBA8 images.
+Glyphic loads BDF bitmap fonts and TrueType and OpenType outlines, measures UTF-8 text, and draws it onto Tessel RGBA8 images.
 
 ## Features
 
 - BDF bitmap font loading.
-- TrueType (.ttf, .ttc) outline loading and rasterization.
+- TrueType and OpenType (.ttf, .otf, .ttc) outline loading and rasterization.
 - UTF-8 text measurement, wrapping, and text boxes.
 - Fallback chains for missing glyphs.
 - Direct rendering into Tessel images.
@@ -61,13 +61,14 @@ font.draw(image, 4, 4, "Hello, rbgfx", color: "#ffffff")
 image.write("hello.png")
 ~~~
 
-Load an external font with <code>Glyphic.load(path)</code>. BDF and TrueType
-fonts are supported; CFF/OpenType outlines are currently unsupported.
+Load an external font with <code>Glyphic.load(path)</code>. It reads BDF
+bitmap fonts, TrueType fonts, and OpenType fonts with CFF outlines, such as Noto
+Sans CJK and Hiragino. Variable fonts are drawn in their default style.
 
-For a TrueType collection (.ttc), choose a face with <code>index:</code>. The
+For a font collection (.ttc), choose a face with <code>index:</code>. The
 default is the first face.
 
-Pass <code>antialias: true</code> to smooth the edges of TrueType glyphs when
+Pass <code>antialias: true</code> to smooth the edges of outline glyphs when
 drawing on a Tessel image:
 
 ~~~ruby

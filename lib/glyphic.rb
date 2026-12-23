@@ -3,6 +3,7 @@
 require "tessel"
 
 require_relative "glyphic/version"
+require_relative "glyphic/cff"
 
 module Glyphic
   class Error < StandardError; end
@@ -222,12 +223,16 @@ module Glyphic
         @hhea = reader.tables.fetch("hhea")
         @maxp = reader.tables.fetch("maxp")
         @hmtx = reader.tables.fetch("hmtx")
-        @loca = reader.tables.fetch("loca")
-        @glyf = reader.tables.fetch("glyf")
         @units_per_em = reader.u16(@head, 18)
         raise UnsupportedError, "invalid TrueType units per em" if @units_per_em.zero?
 
-        @loca_format = reader.i16(@head, 50)
+        if reader.tables.key?("CFF ")
+          @cff = CFF.new(reader, tolerance: 0.25 * @units_per_em / @size)
+        else
+          @loca = reader.tables.fetch("loca")
+          @glyf = reader.tables.fetch("glyf")
+          @loca_format = reader.i16(@head, 50)
+        end
         @glyph_count = reader.u16(@maxp, 4)
         @metric_count = reader.u16(@hhea, 34)
         @cmap = build_cmap(reader.tables.fetch("cmap"))
@@ -338,7 +343,7 @@ module Glyphic
           @reader.u16(@hmtx, (@metric_count - 1) * 4)
         end
         scale = @size / @units_per_em
-        points, end_points, x_min, y_min, x_max, y_max, = outline(index, [])
+        points, end_points, x_min, y_min, x_max, y_max, = @cff ? cff_outline(index) : outline(index, [])
         return Glyph.new(advance: (advance * scale).round, bearing_x: 0, bearing_y: 0, width: 0, height: 0, alpha: "".b) if points.empty?
         return antialiased_glyph(points, end_points, x_min, y_min, x_max, y_max, scale, (advance * scale).round) if @antialias
 
@@ -346,6 +351,13 @@ module Glyphic
         height = [(y_max - y_min) * scale, 1].max.ceil
         alpha = rasterize(points, end_points, x_min, y_min, x_max, y_max, width, height, scale)
         Glyph.new(advance: (advance * scale).round, bearing_x: (x_min * scale).floor, bearing_y: (y_max * scale).ceil, width: width, height: height, alpha: alpha)
+      end
+
+      def cff_outline(index)
+        points, end_points = @cff.outline(index)
+        x_values = points.map(&:first)
+        y_values = points.map(&:last)
+        [points, end_points, x_values.min, y_values.min, x_values.max, y_values.max]
       end
 
       def outline(index, stack)
@@ -620,8 +632,6 @@ module Glyphic
     def load(path, size: 16, antialias: false, index: 0)
       bytes = File.binread(path)
       directory = bytes.start_with?("ttcf") ? collection_directory(bytes, index) : 0
-      raise UnsupportedError, "CFF fonts are not supported" if bytes.byteslice(directory, 4) == "OTTO"
-
       Font.new(Reader.new(bytes, directory), size, antialias: antialias)
     rescue KeyError => error
       raise UnsupportedError, "TrueType font is missing required table: #{error.message}"
@@ -797,10 +807,8 @@ module Glyphic
     bytes = File.binread(path)
     if bytes.start_with?("STARTFONT")
       BDF.load(path)
-    elsif bytes.start_with?("\x00\x01\x00\x00", "true", "ttcf")
+    elsif bytes.start_with?("\x00\x01\x00\x00", "true", "ttcf", "OTTO")
       TrueType.load(path, size: size || 16, antialias: antialias, index: index)
-    elsif bytes.start_with?("OTTO")
-      raise UnsupportedError, "CFF fonts are not supported"
     else
       raise UnsupportedError, "unknown font format"
     end

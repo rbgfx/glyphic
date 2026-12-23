@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Load OpenType fonts with CFF outlines (`.otf` and `.ttc`), such as Noto Sans CJK and Hiragino.
 - Speed up TrueType glyph rasterization and glyph cache lookups.
 - Apply horizontal kerning pairs from TrueType `kern` tables, which were ignored.
 - Fix character wrapping, which raised `FrozenError`, and `draw_text_box` with `wrap: nil`.

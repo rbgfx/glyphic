@@ -289,6 +289,26 @@ RSpec.describe Glyphic do
     end
   end
 
+  it "draws OpenType glyphs from CFF outlines" do
+    # A 1024-unit square drawn through a local subroutine, and a shape whose left side is a cubic curve.
+    square = [cff_number(0, 0), 21, cff_number(1024, 1024, -1024), cff_number(-107), 10, 14]
+    curve = [cff_number(7, 1024, 0), 21, cff_number(1024), 7, cff_number(-1024, 0, 0, -1024, 1024, 0), 8, 14]
+    font = load_otf([[14], square, curve], subroutines: [[6, 11]])
+
+    expect(font.glyph("A").to_h.slice(:advance, :bearing_x, :bearing_y, :width, :height)).to eq(advance: 4, bearing_x: 0, bearing_y: 4, width: 4, height: 4)
+    expect(font.glyph("A").alpha).to eq("\xFF".b * 16)
+    expect(font.glyph("B").bearing_x).to eq(1)
+    expect(font.glyph("B").alpha.bytes.each_slice(3).map { |row| row.map { |alpha| alpha / 255 } }).to eq([[0, 1, 1], [1, 1, 1], [1, 1, 1], [0, 1, 1]])
+  end
+
+  it "rejects malformed CFF outlines" do
+    { [cff_number(1), 21, 14] => /charstring/, [cff_number(50), 10, 14] => /subroutine/, [cff_number(-107), 10, 14] => /nested/ }.each do |charstring, message|
+      font = load_otf([[14], charstring, [14]], subroutines: [[cff_number(-107), 10]])
+      expect { font.glyph("A") }.to raise_error(Glyphic::UnsupportedError, message)
+    end
+    expect { load_otf([[14]], cff: "\1\0\4".b) }.to raise_error(Glyphic::UnsupportedError, /invalid/)
+  end
+
   it "gives chained fonts the same metrics as their fonts" do
     pairs = [0, 1, 0, 20, 1, 1, 0, 0, 0, 1, 2].pack("n11") + [-512].pack("s>")
     font = load_ttf(kern: pairs)
@@ -307,6 +327,38 @@ RSpec.describe Glyphic do
     end
   end
 
+  def load_otf(charstrings, subroutines: [], cff: nil)
+    strings = charstrings.map { |codes| codes.flatten.pack("C*") }
+    font = ttf("CFF ": cff || cff_table(strings, subroutines.map { |codes| codes.flatten.pack("C*") }), loca: nil, glyf: nil)
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "font.otf")
+      File.binwrite(path, "OTTO".b + font.byteslice(4..))
+      return Glyphic.load(path, size: 4)
+    end
+  end
+
+  def cff_table(charstrings, subroutines)
+    head = [1, 0, 4, 1].pack("C4") + cff_index(["Test"])
+    glyphs = cff_index(charstrings)
+    private_dictionary = [cff_number(4), 19].flatten.pack("C*")
+    top = lambda do |start|
+      operators = [cff_number(start), 17, cff_number(private_dictionary.bytesize, start + glyphs.bytesize), 18]
+      cff_index([operators.flatten.pack("C*")]) + cff_index([]) * 2
+    end
+    head + top.call(head.bytesize + top.call(0).bytesize) + glyphs + private_dictionary + cff_index(subroutines)
+  end
+
+  def cff_index(items)
+    return "\0\0".b if items.empty?
+
+    offsets = items.each_with_object([1]) { |item, result| result << result.last + item.bytesize }
+    [items.length, 2].pack("nC") + offsets.pack("n*") + items.join.b
+  end
+
+  def cff_number(*values)
+    values.flat_map { |value| [28, *[value].pack("s>").bytes] }
+  end
+
   def ttf(units_per_em: 1024, glyph: nil, cmap: nil, base: 0, **tables)
     glyph ||= [1, 0, 0, 1024, 1024].pack("s>5") + [3, 0].pack("n2") + [1, 1, 1, 1].pack("C4") + [0, 1024, 0, -1024, 0, 0, 1024, 0].pack("s>8")
     glyph += "\0".b if glyph.bytesize.odd?
@@ -318,7 +370,7 @@ RSpec.describe Glyphic do
       loca: [0, 0, glyph.bytesize, glyph.bytesize * 2].pack("N4"),
       glyf: glyph * 2,
       cmap: cmap || [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 28, 0, 1, 65, 66, 1].pack("n2N6")
-    }.merge(tables)
+    }.merge(tables).compact
     offset = base + 12 + tables.length * 16
     directory = "\0\1\0\0".b + [tables.length, 0, 0, 0].pack("n4")
     tables.each do |tag, data|
