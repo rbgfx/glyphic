@@ -238,17 +238,10 @@ module Glyphic
         index = @cmap[codepoint]
         return super unless index
         @glyph_cache ||= {}
-        @glyph_cache_order ||= []
-        if @glyph_cache.key?(codepoint)
-          @glyph_cache_order.delete(codepoint)
-          @glyph_cache_order << codepoint
-          return @glyph_cache[codepoint]
-        end
-
-        @glyph_cache[codepoint] = build_glyph(index)
-        @glyph_cache_order << codepoint
-        @glyph_cache.delete(@glyph_cache_order.shift) if @glyph_cache_order.length > 2048
-        @glyph_cache[codepoint]
+        glyph = @glyph_cache.delete(codepoint) || build_glyph(index)
+        @glyph_cache[codepoint] = glyph
+        @glyph_cache.shift if @glyph_cache.length > 2048
+        glyph
       end
 
       def kerning(left, right)
@@ -543,27 +536,50 @@ module Glyphic
       end
 
       def rasterize(points, end_points, x_min, y_min, x_max, y_max, width, height, scale)
-        alpha = Array.new(width * height, 0)
-        (0...height).each do |row|
-          (0...width).each do |column|
-            x = x_min + (column + 0.5) / scale
-            y = y_max - (row + 0.5) / scale
-            winding = 0
-            start = 0
-            end_points.each do |finish|
-              contour = points[start..finish]
-              contour.each_with_index do |first, index|
-                second = contour[(index + 1) % contour.length]
-                next unless (first[1] > y) != (second[1] > y)
-                crossing = (second[0] - first[0]) * (y - first[1]) / (second[1] - first[1]) + first[0]
-                winding += second[1] > first[1] ? 1 : -1 if crossing > x
-              end
-              start = finish + 1
-            end
-            alpha[row * width + column] = 255 if winding != 0
+        alpha = "\0".b * (width * height)
+        columns = (0...width).map { |column| x_min + (column + 0.5) / scale }
+        each_span(points, end_points, y_max, height, scale) do |row, left, right|
+          first = columns.bsearch_index { |x| x >= left }
+          next unless first
+
+          count = (columns.bsearch_index { |x| x >= right } || width) - first
+          alpha[row * width + first, count] = "\xFF".b * count if count.positive?
+        end
+        alpha
+      end
+
+      # Yields the horizontal spans inside the outline, using the nonzero winding rule, for each scanline center.
+      def each_span(points, end_points, y_max, lines, lines_per_unit)
+        edges = Array.new(lines) { [] }
+        start = 0
+        end_points.each do |finish|
+          (start..finish).each do |index|
+            first = points[index]
+            second = points[index == finish ? start : index + 1]
+            low, high = [first[1], second[1]].minmax
+            next if low == high
+
+            top = ((y_max - high) * lines_per_unit - 0.5).floor.clamp(0, lines)
+            bottom = ((y_max - low) * lines_per_unit - 0.5).ceil.clamp(-1, lines - 1)
+            (top..bottom).each { |line| edges[line] << [first, second] }
+          end
+          start = finish + 1
+        end
+        edges.each_with_index do |candidates, line|
+          y = y_max - (line + 0.5) / lines_per_unit
+          crossings = candidates.filter_map do |first, second|
+            next unless (first[1] > y) != (second[1] > y)
+
+            [(second[0] - first[0]) * (y - first[1]) / (second[1] - first[1]) + first[0], second[1] > first[1] ? 1 : -1]
+          end
+          winding = 0
+          left = nil
+          crossings.sort_by(&:first).each do |x, direction|
+            left = x if winding.zero?
+            winding += direction
+            yield line, left, x if winding.zero?
           end
         end
-        alpha.pack("C*")
       end
     end
 

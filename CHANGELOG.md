@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Speed up TrueType glyph rasterization and glyph cache lookups.
+
 ## [0.1.2] - 2026-09-26
 
 - Reject truncated or malformed BDF and TrueType fonts with clear errors.
