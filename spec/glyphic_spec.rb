@@ -415,6 +415,58 @@ RSpec.describe Glyphic do
     end
   end
 
+  describe ".system_font" do
+    around do |example|
+      home = ENV["HOME"]
+      Dir.mktmpdir do |directory|
+        ENV["HOME"] = directory
+        FileUtils.mkdir_p(fonts)
+        example.run
+      ensure
+        ENV["HOME"] = home
+      end
+    end
+
+    let(:fonts) { File.expand_path("~/.local/share/fonts/nested") }
+
+    # Each face has an advance width of its own, which tells the faces apart.
+    def face(family, full_name, advance:, weight: 400, italic: false, platform: 3, base: 0)
+      names = [[1, family], [4, full_name]].map { |id, text| [id, platform == 1 ? text.b : text.encode("UTF-16BE").b] }
+      offset = 0
+      records = names.map do |id, text|
+        [platform, platform == 1 ? 0 : 1, 0, id, text.bytesize, offset].pack("n6").tap { offset += text.bytesize }
+      end
+      name = [0, 2, 30].pack("n3") + records.join + names.map(&:last).join
+      style = [0, 0, weight, 5].pack("n4") + "\0" * 54 + [italic ? 1 : 0].pack("n")
+      ttf(base: base, name: name, "OS/2": style, hmtx: [advance, 0].pack("n2") * 3)
+    end
+
+    def advance(...) = Glyphic.system_font(...).text_width("A")
+
+    it "loads an installed font by its full or family name" do
+      File.binwrite("#{fonts}/a.ttf", face("Spec Sans", "Spec Sans Bold", advance: 100, weight: 700))
+      File.binwrite("#{fonts}/b.ttf", face("Spec Sans", "Spec Sans Italic", advance: 200, italic: true))
+      File.binwrite("#{fonts}/c.TTF", face("Spec Sans", "Spec Sans W4", advance: 300))
+      File.binwrite("#{fonts}/d.ttf", face("Spec Mono", "Spec Mono", advance: 400, platform: 1))
+      File.binwrite("#{fonts}/broken.otf", "OTTO\0\xFFgarbage".b)
+
+      expect(advance("Spec Sans", size: 1024)).to eq(300)
+      expect(advance("spec sans bold", size: 1024)).to eq(100)
+      expect(advance("Not Installed", "Spec Mono", size: 1024)).to eq(400)
+      expect { Glyphic.system_font("Not Installed", "Missing") }.to raise_error(Glyphic::Error, /Not Installed, Missing/)
+      expect { Glyphic.system_font }.to raise_error(ArgumentError, /name/)
+    end
+
+    it "selects the face of a collection" do
+      first = face("明朝", "明朝 Light", advance: 100, weight: 300, base: 20)
+      second = face("明朝", "明朝 Regular", advance: 200, base: 20 + first.bytesize)
+      File.binwrite("#{fonts}/e.ttc", "ttcf".b + [0x10000, 2, 20, 20 + first.bytesize].pack("N4") + first + second)
+
+      expect(advance("明朝", size: 1024)).to eq(200)
+      expect(advance("明朝 Light", size: 1024)).to eq(100)
+    end
+  end
+
   it "draws OpenType glyphs from CFF outlines" do
     # A 1024-unit square drawn through a local subroutine, and a shape whose left side is a cubic curve.
     square = [cff_number(0, 0), 21, cff_number(1024, 1024, -1024), cff_number(-107), 10, 14]

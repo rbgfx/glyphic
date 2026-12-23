@@ -1,0 +1,88 @@
+# frozen_string_literal: true
+
+module Glyphic
+  # Finds installed fonts by the names that applications show. Reads only the tables that it needs from each file.
+  module SystemFonts
+    DIRECTORIES = %w[
+      ~/Library/Fonts /Library/Fonts /System/Library/Fonts
+      ~/.local/share/fonts ~/.fonts /usr/local/share/fonts /usr/share/fonts
+    ].freeze
+    FAMILY = [1, 16].freeze
+    FULL_NAME = [4, 6].freeze
+    private_constant :DIRECTORIES, :FAMILY, :FULL_NAME
+
+    # `distance` is smaller for a style that is closer to the regular one.
+    Face = Struct.new(:path, :index, :families, :full_names, :distance)
+    private_constant :Face
+
+    module_function
+
+    # Returns the path and the collection index of a face. A family name selects its regular style.
+    def find(name)
+      name = name.to_s.downcase
+      face = faces.find { |candidate| candidate.full_names.include?(name) } ||
+        faces.select { |candidate| candidate.families.include?(name) }.min_by(&:distance)
+      [face.path, face.index] if face
+    end
+
+    def faces
+      directories = DIRECTORIES.map { |directory| File.expand_path(directory) }
+      @faces ||= {}
+      @faces[directories] ||= directories.flat_map do |directory|
+        Dir.glob("**/*.{ttf,otf,ttc}", File::FNM_CASEFOLD, base: directory).flat_map { |file| read_faces(File.join(directory, file)) }
+      end
+    end
+    private_class_method :faces
+
+    # A damaged or unreadable file must not hide the other fonts.
+    def read_faces(path)
+      File.open(path, "rb") do |io|
+        offsets = [0]
+        offsets = read(io, 12, read(io, 8, 4).unpack1("N") * 4).unpack("N*") if read(io, 0, 4) == "ttcf"
+        offsets.each_with_index.map { |offset, index| read_face(io, offset, path, index) }
+      end
+    rescue UnsupportedError, SystemCallError
+      []
+    end
+    private_class_method :read_faces
+
+    def read_face(io, offset, path, index)
+      count = read(io, offset + 4, 2).unpack1("n")
+      tables = Array.new(count) { |table| read(io, offset + 12 + table * 16, 16).unpack("a4x4N2") }.to_h { |tag, *range| [tag, range] }
+      raise UnsupportedError, "font has no name table" unless tables.key?("name")
+
+      names = read_names(read(io, *tables["name"]))
+      weight, width, style = tables.key?("OS/2") ? read(io, tables["OS/2"].first + 4, 60).unpack("n2x54n") : [400, 5, 0]
+      # The first bit of the style marks an italic face, and 400 and 5 are the regular weight and width.
+      distance = [style & 1, (weight - 400).abs, (width - 5).abs]
+      Face.new(path, index, names.values_at(*FAMILY).flatten, names.values_at(*FULL_NAME).flatten, distance)
+    end
+    private_class_method :read_face
+
+    def read_names(data)
+      names = Hash.new { |all, id| all[id] = [] }
+      count, strings = data.unpack("x2n2")
+      raise UnsupportedError, "invalid name table" unless strings && data.bytesize >= 6 + count * 12
+
+      count.times do |record|
+        platform, id, length, offset = data.unpack("nx4n3", offset: 6 + record * 12)
+        text = data.byteslice(strings + offset, length)
+        next unless text && (FAMILY + FULL_NAME).include?(id)
+
+        # Platform 1 is the older Macintosh encoding, which matches UTF-8 for English names.
+        text = platform == 1 ? text.force_encoding(Encoding::UTF_8).scrub : text.encode(Encoding::UTF_8, Encoding::UTF_16BE, invalid: :replace, undef: :replace)
+        names[id] << text.downcase
+      end
+      names
+    end
+    private_class_method :read_names
+
+    def read(io, offset, length)
+      raise UnsupportedError, "truncated font file" if offset + length > io.size
+
+      length.zero? ? "".b : io.pread(length, offset)
+    end
+    private_class_method :read
+  end
+  private_constant :SystemFonts
+end

@@ -19,6 +19,7 @@ Glyphic loads BDF bitmap fonts and TrueType and OpenType outlines, measures UTF-
 
 - BDF bitmap font loading.
 - TrueType and OpenType (.ttf, .otf, .ttc) outline loading and rasterization.
+- Installed fonts by name on macOS and Linux.
 - Pair kerning from GPOS and kern tables.
 - UTF-8 text measurement, wrapping, and text boxes.
 - Fallback chains for missing glyphs.
@@ -70,11 +71,29 @@ Sans CJK and Hiragino. Variable fonts are drawn in their default style.
 For a font collection (.ttc), choose a face with <code>index:</code>. The
 default is the first face.
 
+### Installed fonts
+
+<code>Glyphic.system_font</code> finds an installed font by the name that
+applications show, so you do not need its path or its collection index. It loads
+the first name that is installed, which lets one script run on macOS and Linux:
+
+~~~ruby
+font = Glyphic.system_font("Hiragino Sans", "Noto Sans CJK JP", size: 24, antialias: true)
+font.draw(image, 4, 4, "日本語", color: "#ffffff")
+~~~
+
+A family name such as <code>"Menlo"</code> selects the regular style. Use the
+full name for another style, such as <code>"Menlo Bold"</code>. The search covers
+the system and user font folders of macOS and Linux. The first call reads the
+names of all installed fonts, which took about 0.2 seconds for 1,400 files.
+
+### Smooth edges
+
 Pass <code>antialias: true</code> to smooth the edges of outline glyphs when
 drawing on a Tessel image:
 
 ~~~ruby
-font = Glyphic.load("DejaVuSans.ttf", size: 18, antialias: true)
+font = Glyphic.system_font("Arial", "DejaVu Sans", size: 18, antialias: true)
 font.draw(image, 4, 4, "Smooth text", color: "#ffffff")
 ~~~
 
@@ -100,8 +119,8 @@ the edges, for example with <code>padding: 2</code> in <code>render</code>.
 Put the font for Latin text first and add one for Japanese:
 
 ~~~ruby
-latin = Glyphic.load("DejaVuSans-Bold.ttf", size: 32, antialias: true)
-japanese = Glyphic.load("NotoSansCJK-Bold.ttc", size: 32, antialias: true)
+latin = Glyphic.system_font("Arial Bold", "DejaVu Sans Bold", size: 32, antialias: true)
+japanese = Glyphic.system_font("Hiragino Sans W6", "Noto Sans CJK JP Bold", size: 32, antialias: true)
 font = Glyphic::Chain.new(latin, japanese)
 
 image = Tessel.read("photo.png")

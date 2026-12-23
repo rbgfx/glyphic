@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Add `Glyphic.system_font`, which loads an installed font by name on macOS and Linux.
 - Wrap long lines with `wrap: :char` many times faster.
 - Add `outline:` and `outline_width:` to `draw`, `draw_text_box`, and `render`, which keep text readable on photos and game screens.
 - Read a font file once instead of twice, which opens large collections such as Songti about three times faster.

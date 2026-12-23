@@ -5,6 +5,7 @@ require "tessel"
 require_relative "glyphic/version"
 require_relative "glyphic/cff"
 require_relative "glyphic/gpos"
+require_relative "glyphic/system_fonts"
 
 module Glyphic
   class Error < StandardError; end
@@ -926,6 +927,17 @@ module Glyphic
     else
       raise UnsupportedError, "unknown font format"
     end
+  end
+
+  # Loads the first of the named fonts that is installed on this computer.
+  def system_font(*names, **options)
+    raise ArgumentError, "at least one font name is required" if names.empty?
+
+    names.each do |name|
+      path, index = SystemFonts.find(name)
+      return load(path, index: index, **options) if path
+    end
+    raise Error, "none of these fonts is installed: #{names.join(", ")}"
   end
 
   def default
