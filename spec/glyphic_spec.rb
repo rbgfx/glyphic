@@ -289,6 +289,15 @@ RSpec.describe Glyphic do
     end
   end
 
+  it "gives chained fonts the same metrics as their fonts" do
+    pairs = [0, 1, 0, 20, 1, 1, 0, 0, 0, 1, 2].pack("n11") + [-512].pack("s>")
+    font = load_ttf(kern: pairs)
+    chain = Glyphic::Chain.new(Glyphic::Font.new({}, line_height: 4, ascent: 3, descent: 1), font)
+
+    expect(chain.text_width("AB")).to eq(font.text_width("AB"))
+    expect(chain.descent).to eq([font.descent, 1].max)
+  end
+
   # Glyphs 1 and 2 are 1024-unit squares mapped to "A" and "B", with a 1024-unit advance.
   def load_ttf(size: 10, units_per_em: 1024, glyph: nil, cmap: nil, antialias: false, **tables)
     Dir.mktmpdir do |directory|

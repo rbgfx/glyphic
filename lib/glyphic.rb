@@ -745,9 +745,10 @@ module Glyphic
       @fonts = fonts
       @line_height = fonts.map(&:line_height).max
       @ascent = fonts.map(&:ascent).max
+      @descent = fonts.map(&:descent).max
     end
 
-    attr_reader :line_height, :ascent
+    attr_reader :line_height, :ascent, :descent
 
     def glyph?(character)
       @fonts.any? { |font| font.glyph?(character) }
@@ -757,8 +758,9 @@ module Glyphic
       @fonts.find { |font| font.glyph?(character) }&.glyph(character) || @fonts.first.glyph(character)
     end
 
-    def kerning(_left, _right)
-      0
+    def kerning(left, right)
+      font = @fonts.find { |candidate| candidate.glyph?(left) }
+      font && font.equal?(@fonts.find { |candidate| candidate.glyph?(right) }) ? font.kerning(left, right) : 0
     end
 
     def draw(target, x, y, text, **options)
@@ -768,6 +770,10 @@ module Glyphic
     def measure(text)
       lines = Layout.lines(text, self)
       [(lines.map { |line| Layout.width(line, self) }.max || 0).ceil, lines.length * line_height]
+    end
+
+    def text_width(text)
+      measure(text)[0]
     end
 
     def draw_text_box(target, x:, y:, width:, text:, color: [255, 255, 255, 255], align: :left, wrap: :word, line_spacing: 1.0, **options)

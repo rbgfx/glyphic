@@ -10,6 +10,7 @@
 - Reject invalid TrueType sizes, units per em, and contours, and bound character map ranges.
 - Add `antialias: true` to `Glyphic.load` for smooth TrueType glyph edges.
 - Load TrueType collections (`.ttc`), with `index:` to choose a face, and fonts with the `true` signature.
+- Add `Chain#text_width` and `Chain#descent`, and apply kerning inside each font of a chain.
 
 ## [0.1.2] - 2026-09-26
 
