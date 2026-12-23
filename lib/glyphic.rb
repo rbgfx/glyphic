@@ -98,12 +98,12 @@ module Glyphic
     def load(source)
       text = if source.respond_to?(:read)
         source.read
-      elsif source.is_a?(String) && source.lstrip.start_with?("STARTFONT")
+      elsif source.is_a?(String) && source.b.lstrip.start_with?("STARTFONT")
         source
       else
-        File.read(source)
+        File.binread(source)
       end
-      lines = text.lines.map(&:strip)
+      lines = text.b.lines.map(&:strip)
       raise ArgumentError, "not a BDF font" unless lines.first == "STARTFONT 2.1" || lines.first&.start_with?("STARTFONT")
 
       ascent = lines.find { |line| line.start_with?("FONT_ASCENT") }&.split&.last.to_i

@@ -233,6 +233,16 @@ RSpec.describe Glyphic do
     expect(font.render("A\r\nB").bytes).to eq(font.render("A\nB").bytes)
   end
 
+  it "loads BDF fonts with Latin-1 text in their properties" do
+    bdf = "STARTFONT 2.1\nCOPYRIGHT \"\xA9 Andr\xE9\"\nFONT_ASCENT 1\nFONT_DESCENT 0\nSTARTCHAR A\nENCODING 65\nDWIDTH 1 0\nBBX 1 1 0 0\nBITMAP\n80\nENDCHAR\nENDFONT\n"
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "latin1.bdf")
+      File.binwrite(path, bdf)
+      expect(Glyphic.load(path).glyph("A").alpha).to eq("\xFF".b)
+    end
+    expect(Glyphic::BDF.load(bdf).glyph?("A")).to be(true)
+  end
+
   # Glyphs 1 and 2 are 1024-unit squares mapped to "A" and "B", with a 1024-unit advance.
   def load_ttf(size: 10, units_per_em: 1024, glyph: nil, cmap: nil, **tables)
     Dir.mktmpdir do |directory|
