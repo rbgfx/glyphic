@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Add the missing ASCII punctuation to the built-in font, which drew `,`, `(`, `/`, `%`, and 22 other symbols as `?`.
 - Load OpenType fonts with CFF outlines (`.otf` and `.ttc`), such as Noto Sans CJK and Hiragino.
 - Speed up TrueType glyph rasterization and glyph cache lookups.
 - Apply horizontal kerning pairs from TrueType `kern` tables, which were ignored.

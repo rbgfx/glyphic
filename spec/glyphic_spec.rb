@@ -214,6 +214,13 @@ RSpec.describe Glyphic do
     expect(Glyphic::Layout.lines("AAAABB\nC", Glyphic.default, width: 12, wrap: :char)).to eq(%w[AA AA BB C])
   end
 
+  it "has a distinct built-in glyph for every printable ASCII symbol" do
+    symbols = (" ".."~").grep_v(/[a-z]/)
+
+    expect(symbols.map { |symbol| Glyphic.default.glyph?(symbol) }).to all(be(true))
+    expect(symbols.map { |symbol| Glyphic.default.glyph(symbol).alpha }.uniq.length).to eq(symbols.length)
+  end
+
   it "leaves text unwrapped in a text box without a wrap mode" do
     image = Tessel::Image.new(30, 9)
     expected = Glyphic.default.draw(Tessel::Image.new(30, 9), 0, 0, "AB CD")
