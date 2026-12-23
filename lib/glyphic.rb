@@ -1037,16 +1037,5 @@ module Glyphic
       end
       Font.new(glyphs, line_height: 9, ascent: 7)
     end
-
-    def letter_pattern(letter)
-      seed = letter.ord
-      Array.new(7) { |row| (0...5).map { |column| ((seed + row * 3 + column * 5) % 7).between?(0, 2) ? "1" : "0" }.join }
-    end
-    private_class_method :letter_pattern
-
-    def digit_pattern(digit)
-      ["01110", "10001", "10011", "10101", "11001", "10001", "01110"].rotate(digit.to_i % 7)
-    end
-    private_class_method :digit_pattern
   end
 end
