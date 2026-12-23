@@ -816,10 +816,10 @@ module Glyphic
   module_function
 
   def load(path, size: nil, antialias: false, index: 0, **_options)
-    bytes = File.binread(path)
-    if bytes.start_with?("STARTFONT")
+    signature = File.binread(path, 9).to_s
+    if signature.start_with?("STARTFONT")
       BDF.load(path)
-    elsif bytes.start_with?("\x00\x01\x00\x00", "true", "ttcf", "OTTO")
+    elsif signature.start_with?("\x00\x01\x00\x00", "true", "ttcf", "OTTO")
       TrueType.load(path, size: size || 16, antialias: antialias, index: index)
     else
       raise UnsupportedError, "unknown font format"

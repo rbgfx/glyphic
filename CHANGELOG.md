@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Read a font file once instead of twice, which opens large collections such as Songti about three times faster.
 - Wrap Chinese and Japanese text, which has no spaces, between characters in `wrap: :word`, and keep punctuation off the start of a line.
 - Wrap long lines of text faster.
 - Add the missing ASCII punctuation to the built-in font, which drew `,`, `(`, `/`, `%`, and 22 other symbols as `?`.
