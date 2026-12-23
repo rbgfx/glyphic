@@ -29,7 +29,9 @@ module Glyphic
       directories = DIRECTORIES.map { |directory| File.expand_path(directory) }
       @faces ||= {}
       @faces[directories] ||= directories.flat_map do |directory|
-        Dir.glob("**/*.{ttf,otf,ttc}", File::FNM_CASEFOLD, base: directory).flat_map { |file| read_faces(File.join(directory, file)) }
+        # Dir.glob ignores FNM_CASEFOLD, so a pattern would miss names such as ARIAL.TTF on Linux.
+        files = Dir.glob("**/*", base: directory).grep(/\.(?:ttf|otf|ttc)\z/i)
+        files.flat_map { |file| read_faces(File.join(directory, file)) }
       end
     end
     private_class_method :faces
