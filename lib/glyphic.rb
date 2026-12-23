@@ -209,8 +209,12 @@ module Glyphic
     end
 
     class Font < Glyphic::Font
-      def initialize(reader, size)
+      VERTICAL_SAMPLES = 8
+      private_constant :VERTICAL_SAMPLES
+
+      def initialize(reader, size, antialias: false)
         @reader = reader
+        @antialias = antialias
         @size = size.to_f
         raise ArgumentError, "size must be a positive number" unless @size.positive? && @size.finite?
 
@@ -336,6 +340,8 @@ module Glyphic
         scale = @size / @units_per_em
         points, end_points, x_min, y_min, x_max, y_max, = outline(index, [])
         return Glyph.new(advance: (advance * scale).round, bearing_x: 0, bearing_y: 0, width: 0, height: 0, alpha: "".b) if points.empty?
+        return antialiased_glyph(points, end_points, x_min, y_min, x_max, y_max, scale, (advance * scale).round) if @antialias
+
         width = [(x_max - x_min) * scale, 1].max.ceil
         height = [(y_max - y_min) * scale, 1].max.ceil
         alpha = rasterize(points, end_points, x_min, y_min, x_max, y_max, width, height, scale)
@@ -557,6 +563,25 @@ module Glyphic
         alpha
       end
 
+      # Aligns the bitmap to the pixel grid so that every glyph shares the same baseline.
+      def antialiased_glyph(points, end_points, x_min, y_min, x_max, y_max, scale, advance)
+        left = (x_min * scale).floor
+        top = (y_max * scale).ceil
+        width = [(x_max * scale).ceil - left, 1].max
+        height = [top - (y_min * scale).floor, 1].max
+        coverage = Array.new(width * height, 0.0)
+        each_span(points, end_points, top / scale, height * VERTICAL_SAMPLES, scale * VERTICAL_SAMPLES) do |line, start, finish|
+          start = (start * scale - left).clamp(0, width)
+          finish = (finish * scale - left).clamp(0, width)
+          row = line / VERTICAL_SAMPLES * width
+          (start.floor...finish.ceil).each do |column|
+            coverage[row + column] += [finish, column + 1].min - [start, column].max
+          end
+        end
+        alpha = coverage.map { |value| (value * 255 / VERTICAL_SAMPLES).round.clamp(0, 255) }.pack("C*")
+        Glyph.new(advance: advance, bearing_x: left, bearing_y: top, width: width, height: height, alpha: alpha)
+      end
+
       # Yields the horizontal spans inside the outline, using the nonzero winding rule, for each scanline center.
       def each_span(points, end_points, y_max, lines, lines_per_unit)
         edges = Array.new(lines) { [] }
@@ -592,8 +617,8 @@ module Glyphic
       end
     end
 
-    def load(path, size: 16)
-      Font.new(Reader.new(File.binread(path)), size)
+    def load(path, size: 16, antialias: false)
+      Font.new(Reader.new(File.binread(path)), size, antialias: antialias)
     rescue KeyError => error
       raise UnsupportedError, "TrueType font is missing required table: #{error.message}"
     end
@@ -689,7 +714,7 @@ module Glyphic
         glyph.height.times do |row|
           glyph.width.times do |column|
             alpha = glyph.alpha.getbyte(row * glyph.width + column)
-            next if alpha.zero?
+            next if alpha < 128
             target.set_pixel(x + column, y + row, packed)
           end
         end
@@ -746,12 +771,12 @@ module Glyphic
 
   module_function
 
-  def load(path, size: nil, **_options)
+  def load(path, size: nil, antialias: false, **_options)
     bytes = File.binread(path)
     if bytes.start_with?("STARTFONT")
       BDF.load(path)
     elsif bytes.start_with?("\x00\x01\x00\x00")
-      TrueType.load(path, size: size || 16)
+      TrueType.load(path, size: size || 16, antialias: antialias)
     elsif bytes.start_with?("OTTO")
       raise UnsupportedError, "CFF fonts are not supported"
     else

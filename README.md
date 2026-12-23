@@ -64,6 +64,14 @@ image.write("hello.png")
 Load an external font with <code>Glyphic.load(path)</code>. BDF and TrueType
 fonts are supported; CFF/OpenType outlines are currently unsupported.
 
+Pass <code>antialias: true</code> to smooth the edges of TrueType glyphs when
+drawing on a Tessel image:
+
+~~~ruby
+font = Glyphic.load("DejaVuSans.ttf", size: 18, antialias: true)
+font.draw(image, 4, 4, "Smooth text", color: "#ffffff")
+~~~
+
 ## Development
 
 ~~~sh

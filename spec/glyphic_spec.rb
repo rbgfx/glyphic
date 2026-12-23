@@ -261,12 +261,25 @@ RSpec.describe Glyphic do
     expect { load_ttf(units_per_em: 0) }.to raise_error(Glyphic::UnsupportedError, /units per em/)
   end
 
+  it "renders partial coverage for antialiased TrueType glyphs" do
+    glyph = [1, 256, 0, 1280, 512].pack("s>5") + [3, 0].pack("n2") + [1, 1, 1, 1].pack("C4") + [256, 1024, 0, -1024, 0, 0, 512, 0].pack("s>8")
+    font = load_ttf(size: 2, glyph: glyph, antialias: true)
+
+    expect(font.glyph("A").to_h.slice(:bearing_x, :bearing_y, :width, :height)).to eq(bearing_x: 0, bearing_y: 1, width: 3, height: 1)
+    expect(font.glyph("A").alpha.bytes).to eq([128, 255, 128])
+    expect(load_ttf(size: 2, glyph: glyph).glyph("A").alpha.bytes).to eq([255, 255])
+
+    image = Tessel::Image.new(3, 2)
+    font.draw(image, 0, 0, "A", color: "#ff0000")
+    expect(3.times.map { |x| image[x, 1] }).to eq([[255, 0, 0, 128], [255, 0, 0, 255], [255, 0, 0, 128]])
+  end
+
   # Glyphs 1 and 2 are 1024-unit squares mapped to "A" and "B", with a 1024-unit advance.
-  def load_ttf(size: 10, units_per_em: 1024, glyph: nil, cmap: nil, **tables)
+  def load_ttf(size: 10, units_per_em: 1024, glyph: nil, cmap: nil, antialias: false, **tables)
     Dir.mktmpdir do |directory|
       path = File.join(directory, "font.ttf")
       File.binwrite(path, ttf(units_per_em:, glyph:, cmap:, **tables))
-      return Glyphic.load(path, size:)
+      return Glyphic.load(path, size:, antialias:)
     end
   end
 
