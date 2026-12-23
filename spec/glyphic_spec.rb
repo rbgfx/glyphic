@@ -243,6 +243,24 @@ RSpec.describe Glyphic do
     expect(Glyphic::BDF.load(bdf).glyph?("A")).to be(true)
   end
 
+  it "rejects TrueType contours whose end points are not increasing" do
+    glyph = [2, 0, 0, 1024, 1024].pack("s>5") + [3, 1, 0].pack("n3") + [1, 1, 1, 1].pack("C4") + "\0".b * 16
+
+    expect { load_ttf(glyph: glyph).glyph("A") }.to raise_error(Glyphic::UnsupportedError, /invalid TrueType/)
+  end
+
+  it "ignores character map ranges outside Unicode and the glyph table" do
+    cmap = [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 28, 0, 1, 65, 0xffff_ffff, 1].pack("n2N6")
+    font = load_ttf(cmap: cmap)
+
+    expect(["A", "B", "C"].map { |character| font.glyph?(character) }).to eq([true, true, false])
+  end
+
+  it "rejects invalid TrueType sizes and units per em" do
+    [0, -3, Float::NAN, Float::INFINITY].each { |size| expect { load_ttf(size: size) }.to raise_error(ArgumentError, /size/) }
+    expect { load_ttf(units_per_em: 0) }.to raise_error(Glyphic::UnsupportedError, /units per em/)
+  end
+
   # Glyphs 1 and 2 are 1024-unit squares mapped to "A" and "B", with a 1024-unit advance.
   def load_ttf(size: 10, units_per_em: 1024, glyph: nil, cmap: nil, **tables)
     Dir.mktmpdir do |directory|

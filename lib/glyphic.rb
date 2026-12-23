@@ -212,6 +212,8 @@ module Glyphic
       def initialize(reader, size)
         @reader = reader
         @size = size.to_f
+        raise ArgumentError, "size must be a positive number" unless @size.positive? && @size.finite?
+
         @head = reader.tables.fetch("head")
         @hhea = reader.tables.fetch("hhea")
         @maxp = reader.tables.fetch("maxp")
@@ -219,6 +221,8 @@ module Glyphic
         @loca = reader.tables.fetch("loca")
         @glyf = reader.tables.fetch("glyf")
         @units_per_em = reader.u16(@head, 18)
+        raise UnsupportedError, "invalid TrueType units per em" if @units_per_em.zero?
+
         @loca_format = reader.i16(@head, 50)
         @glyph_count = reader.u16(@maxp, 4)
         @metric_count = reader.u16(@hhea, 34)
@@ -287,9 +291,12 @@ module Glyphic
 
       def cmap12(data)
         result = {}
+        next_code = 0
         @reader.u32(data, 12).times do |index|
           start_code, end_code, start_glyph = @reader.slice(data, 16 + index * 12, 12).unpack("N3")
-          (start_code..end_code).each { |code| result[code] = start_glyph + code - start_code }
+          last = [end_code, 0x10ffff, start_code + @glyph_count - start_glyph - 1].min
+          ([start_code, next_code].max..last).each { |code| result[code] = start_glyph + code - start_code }
+          next_code = [next_code, last + 1].max
         end
         result
       end
@@ -347,6 +354,8 @@ module Glyphic
         return composite_outline(index, glyph, stack) if contours.negative?
 
         end_points = @reader.slice(glyph, 10, contours * 2).unpack("n*")
+        raise UnsupportedError, "invalid TrueType contour end points" unless end_points.each_cons(2).all? { |left, right| left < right }
+
         point_count = end_points.last.to_i + 1
         cursor = 10 + contours * 2
         instruction_length = @reader.u16(glyph, cursor)

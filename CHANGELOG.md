@@ -7,6 +7,7 @@
 - Fix character wrapping, which raised `FrozenError`, and `draw_text_box` with `wrap: nil`.
 - Stop adding blank lines when a run of spaces wraps, and treat CRLF as a line break.
 - Load BDF fonts whose properties contain non-UTF-8 text.
+- Reject invalid TrueType sizes, units per em, and contours, and bound character map ranges.
 
 ## [0.1.2] - 2026-09-26
 
