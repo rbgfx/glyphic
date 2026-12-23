@@ -11,6 +11,7 @@ module Glyphic
     attr_reader width: Integer
     attr_reader height: Integer
     attr_reader alpha: String
+    def outline: (Integer radius) -> Array[String]
   end
 
   interface _TextRenderer
@@ -22,9 +23,9 @@ module Glyphic
     def kerning: (String left, String right) -> Numeric
     def measure: (String text) -> [Integer, Integer]
     def text_width: (String text) -> Integer
-    def draw: (untyped target, Integer x, Integer y, String text, ?color: untyped, ?baseline: bool, **untyped options) -> untyped
-    def draw_text_box: (untyped target, x: Integer, y: Integer, width: Integer, text: String, ?color: untyped, ?align: Symbol, ?wrap: Symbol?, ?line_spacing: Numeric, **untyped options) -> untyped
-    def render: (String text, ?color: untyped, ?padding: Integer) -> untyped
+    def draw: (untyped target, Integer x, Integer y, String text, ?color: untyped, ?baseline: bool, ?outline: untyped, ?outline_width: Integer, **untyped options) -> untyped
+    def draw_text_box: (untyped target, x: Integer, y: Integer, width: Integer, text: String, ?color: untyped, ?align: Symbol, ?wrap: Symbol?, ?line_spacing: Numeric, ?outline: untyped, ?outline_width: Integer, **untyped options) -> untyped
+    def render: (String text, ?color: untyped, ?padding: Integer, ?outline: untyped, ?outline_width: Integer, **untyped options) -> untyped
   end
 
   class Font

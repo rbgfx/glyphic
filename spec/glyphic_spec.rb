@@ -140,6 +140,59 @@ RSpec.describe Glyphic do
     expect(font.glyph("0").alpha.bytes.count(&:positive?)).to be > font.glyph("1").alpha.bytes.count(&:positive?)
   end
 
+  context "with an outline" do
+    let(:dot) { Glyphic::Glyph.new(advance: 3, bearing_x: 1, bearing_y: 2, width: 1, height: 1, alpha: "\xFF".b) }
+    let(:font) { Glyphic::Font.new({ 46 => dot }, line_height: 4, ascent: 3) }
+
+    def picture(image)
+      image.bytes.unpack("N*").map { |pixel| { 0 => ".", 0xff0000ff => "o", 0xffffffff => "#" }.fetch(pixel, "?") }.each_slice(image.width).map(&:join)
+    end
+
+    it "surrounds each glyph without covering its neighbors" do
+      expect(picture(font.render("..", padding: 1, outline: "#ff0000"))).to eq(%w[........ .oooooo. .o#oo#o. .oooooo. ........ ........])
+      expect(picture(Glyphic::Chain.new(font).render("..", padding: 1, outline: "#ff0000"))).to eq(picture(font.render("..", padding: 1, outline: "#ff0000")))
+    end
+
+    it "rounds the corners of a wide outline" do
+      expect(picture(font.render(".", padding: 2, outline: "#ff0000", outline_width: 2))).to eq(%w[....... ..ooo.. .ooooo. .oo#oo. .ooooo. ..ooo.. ....... .......])
+    end
+
+    it "draws the outlines of all lines below the text" do
+      image = Tessel::Image.new(3, 5)
+      font.draw_text_box(image, x: 0, y: 0, width: 3, text: ".\n.", line_spacing: 0.25, outline: "#ff0000")
+
+      expect(picture(image)).to eq(%w[ooo o#o o#o ooo ...])
+    end
+
+    it "blends a translucent outline once where glyphs overlap" do
+      image = Tessel::Image.new(8, 5, fill: "#000000")
+      narrow = Glyphic::Glyph.new(**dot.to_h, advance: 2)
+      Glyphic::Font.new({ 46 => narrow }, line_height: 4, ascent: 3).draw(image, 0, 0, "..", outline: "#ff000080")
+
+      expect(Array.new(5) { |x| image[x, 0] }.uniq).to eq([[128, 0, 0, 255]])
+    end
+
+    it "clips to the image and draws on pixel surfaces" do
+      image = Tessel::Image.new(2, 2)
+      font.draw(image, -2, -2, ".", outline: "#ff0000")
+      font.draw(image, 5_000_000_000, 0, ".", outline: "#ff0000")
+      expect(picture(image)).to eq(%w[o. ..])
+
+      surface = Struct.new(:width, :height, :pixels) do
+        def get_pixel(x, y) = pixels[[x, y]]
+        def set_pixel(x, y, color) = pixels[[x, y]] = color
+      end.new(3, 3, {})
+      font.draw(surface, 0, 0, ".", outline: "#ff0000")
+      expect(surface.pixels.values.tally).to eq([255, 0, 0, 255] => 8, [255, 255, 255, 255] => 1)
+    end
+
+    it "rejects a width that is not a positive integer" do
+      [0, -1, 1.5].each do |width|
+        expect { font.draw(Tessel::Image.new(3, 3), 0, 0, ".", outline: "#ff0000", outline_width: width) }.to raise_error(ArgumentError, /outline_width/)
+      end
+    end
+  end
+
   it "draws white text by default through a font chain" do
     direct, chained = Array.new(2) { Tessel::Image.new(20, 12) }
     Glyphic.default.draw(direct, 1, 1, "Ab")

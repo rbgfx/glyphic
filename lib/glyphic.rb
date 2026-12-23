@@ -10,17 +10,48 @@ module Glyphic
   class Error < StandardError; end
   class UnsupportedError < ArgumentError; end
 
+  # A coverage bitmap that is drawn but is not a glyph of a font.
+  Mask = Struct.new(:width, :height, :alpha) do
+    def bytes = alpha
+  end
+  private_constant :Mask
+
   Glyph = Struct.new(:advance, :bearing_x, :bearing_y, :width, :height, :alpha, :runs, keyword_init: true) do
     def initialize(**attributes)
       super
       self.alpha = String(alpha || "").b.freeze
       self.runs ||= build_runs
+      @outlines = {}
       freeze
     end
 
     def bytes = alpha
 
+    # Returns the rows of the glyph after it grows by `radius` pixels on each side.
+    def outline(radius)
+      @outlines[radius] ||= build_outline(radius).freeze
+    end
+
     private
+
+    # Each pixel takes the highest coverage inside the circle around it.
+    def build_outline(radius)
+      blank = [0] * (width + radius * 2)
+      margin = [0] * radius
+      rows = Array.new(height) { |y| margin + alpha.byteslice(y * width, width).bytes + margin }
+      spread = Hash.new do |cache, reach|
+        side = [0] * reach
+        cache[reach] = rows.map { |row| reach.zero? ? row : (side + row + side).each_cons(reach * 2 + 1).map(&:max) }
+      end
+      reaches = (-radius..radius).map { |offset| Integer.sqrt(radius * (radius + 1) - offset * offset) }
+      Array.new(height + radius * 2) do |y|
+        covering = reaches.each_with_index.filter_map do |reach, index|
+          source = y - index
+          spread[reach][source] if source.between?(0, height - 1)
+        end
+        (covering.empty? ? blank : covering.transpose.map(&:max)).pack("C*")
+      end
+    end
 
     def build_runs
       rows = []
@@ -80,10 +111,10 @@ module Glyphic
       Renderer.draw_box(self, target, x: x, y: y, width: width, text: text, color: color, align: align, wrap: wrap, line_spacing: line_spacing, **options)
     end
 
-    def render(text, color: [255, 255, 255, 255], padding: 0)
+    def render(text, color: [255, 255, 255, 255], padding: 0, **options)
       width, height = measure(text)
       image = Tessel::Image.new(width + padding * 2, height + padding * 2)
-      draw(image, padding, padding, text, color: color)
+      draw(image, padding, padding, text, color: color, **options)
       image
     end
 
@@ -737,37 +768,75 @@ module Glyphic
   module Renderer
     module_function
 
-    def draw(font, target, x, y, text, color:, baseline: false, line_spacing: 1.0, **_options)
-      x = Integer(x)
-      origin_y = baseline ? Integer(y) - font.ascent : Integer(y)
-      Layout.lines(text, font).each_with_index do |line, line_index|
-        cursor = x
-        line_y = origin_y + (font.line_height * line_spacing * line_index).round
-        previous = nil
-        line.each_char do |character|
-          glyph = font.glyph(character)
-          cursor += font.kerning(previous, character) if previous
-          draw_glyph(target, glyph, (cursor + glyph.bearing_x).round, line_y + font.ascent - glyph.bearing_y, color)
-          cursor += glyph.advance
-          previous = character
-        end
-      end
-      target
+    def draw(font, target, x, y, text, color:, baseline: false, line_spacing: 1.0, **options)
+      lines = Layout.lines(text, font).each_with_index.map { |line, index| [line, x, (font.line_height * line_spacing * index).round] }
+      draw_lines(font, target, lines, Integer(y), color: color, baseline: baseline, **options)
     end
 
     def draw_box(font, target, x:, y:, width:, text:, color:, align:, wrap:, line_spacing:, **options)
-      lines = Layout.lines(text, font, width: width, wrap: wrap)
-      lines.each_with_index do |line, index|
+      lines = Layout.lines(text, font, width: width, wrap: wrap).each_with_index.map do |line, index|
         line_width = Layout.width(line, font)
         offset = case align
         when :center then (width - line_width) / 2
         when :right then width - line_width
         else 0
         end
-        draw(font, target, x + offset, y + (font.line_height * line_spacing * index).round, line, color: color, **options)
+        [line, x + offset, (font.line_height * line_spacing * index).round]
       end
+      draw_lines(font, target, lines, y, color: color, **options)
+    end
+
+    # Each line is its text, its x position, and its distance from `y`.
+    def draw_lines(font, target, lines, y, color:, baseline: false, outline: nil, outline_width: 1, **_options)
+      glyphs = lines.flat_map do |line, x, line_y|
+        cursor = Integer(x)
+        top = Integer(y + line_y) + (baseline ? 0 : font.ascent)
+        previous = nil
+        line.each_char.map do |character|
+          glyph = font.glyph(character)
+          cursor += font.kerning(previous, character) if previous
+          left = (cursor + glyph.bearing_x).round
+          cursor += glyph.advance
+          previous = character
+          [glyph, left, top - glyph.bearing_y]
+        end
+      end
+      draw_outline(target, glyphs, outline, outline_width) if outline
+      glyphs.each { |glyph, left, top| draw_glyph(target, glyph, left, top, color) }
       target
     end
+    private_class_method :draw_lines
+
+    # Merges the outlines of all glyphs first, so that a translucent color has the same strength where they overlap.
+    def draw_outline(target, glyphs, color, radius)
+      raise ArgumentError, "outline_width must be a positive integer" unless radius.is_a?(Integer) && radius.positive?
+
+      glyphs = glyphs.reject { |glyph, _, _| glyph.width.zero? || glyph.height.zero? }
+      left = [glyphs.map { |_, x, _| x }.min.to_i - radius, 0].max
+      top = [glyphs.map { |_, _, y| y }.min.to_i - radius, 0].max
+      right = [glyphs.map { |glyph, x, _| x + glyph.width }.max.to_i + radius, target.width].min
+      bottom = [glyphs.map { |glyph, _, y| y + glyph.height }.max.to_i + radius, target.height].min
+      width, height = right - left, bottom - top
+      return unless width.positive? && height.positive?
+
+      mask = Mask.new(width, height, "\0".b * (width * height))
+      glyphs.each do |glyph, x, y|
+        first = [left - x + radius, 0].max
+        length = [right - x + radius, glyph.width + radius * 2].min - first
+        next unless length.positive?
+
+        glyph.outline(radius).each_with_index do |row, index|
+          line = y - radius + index - top
+          next unless line.between?(0, height - 1)
+
+          position = line * width + x - radius + first - left
+          merged = mask.alpha.byteslice(position, length).bytes.zip(row.byteslice(first, length).bytes).map(&:max)
+          mask.alpha[position, length] = merged.pack("C*")
+        end
+      end
+      draw_glyph(target, mask, left, top, color)
+    end
+    private_class_method :draw_outline
 
     def draw_glyph(target, glyph, x, y, color)
       if target.is_a?(Tessel::Image)
@@ -833,10 +902,10 @@ module Glyphic
       Renderer.draw_box(self, target, x: x, y: y, width: width, text: text, color: color, align: align, wrap: wrap, line_spacing: line_spacing, **options)
     end
 
-    def render(text, color: [255, 255, 255, 255], padding: 0)
+    def render(text, color: [255, 255, 255, 255], padding: 0, **options)
       width, height = measure(text)
       image = Tessel::Image.new(width + padding * 2, height + padding * 2)
-      draw(image, padding, padding, text, color: color)
+      draw(image, padding, padding, text, color: color, **options)
       image
     end
   end

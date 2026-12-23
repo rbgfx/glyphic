@@ -22,6 +22,7 @@ Glyphic loads BDF bitmap fonts and TrueType and OpenType outlines, measures UTF-
 - Pair kerning from GPOS and kern tables.
 - UTF-8 text measurement, wrapping, and text boxes.
 - Fallback chains for missing glyphs.
+- Outlined text for photos and game screens.
 - Direct rendering into Tessel images.
 - A built-in font for examples and tools.
 
@@ -75,6 +76,37 @@ drawing on a Tessel image:
 ~~~ruby
 font = Glyphic.load("DejaVuSans.ttf", size: 18, antialias: true)
 font.draw(image, 4, 4, "Smooth text", color: "#ffffff")
+~~~
+
+### Outlined text
+
+Text drawn on a photo can disappear where the background has a similar color.
+Pass <code>outline:</code> to draw a border around each glyph. The width is 1
+pixel unless you set <code>outline_width:</code>:
+
+~~~ruby
+photo = Tessel::Image.new(240, 40, fill: "#e0f0ff")
+Glyphic.default.draw(photo, 8, 8, "READABLE", color: "#ffffff", outline: "#000000", outline_width: 2)
+photo.write("caption.png")
+~~~
+
+<code>draw_text_box</code> and <code>render</code> accept the same options. The
+outline does not change the measured size of the text, so leave room for it at
+the edges, for example with <code>padding: 2</code> in <code>render</code>.
+
+### Text in several languages
+
+<code>Glyphic::Chain</code> takes each character from the first font that has it.
+Put the font for Latin text first and add one for Japanese:
+
+~~~ruby
+latin = Glyphic.load("DejaVuSans-Bold.ttf", size: 32, antialias: true)
+japanese = Glyphic.load("NotoSansCJK-Bold.ttc", size: 32, antialias: true)
+font = Glyphic::Chain.new(latin, japanese)
+
+image = Tessel.read("photo.png")
+font.draw_text_box(image, x: 20, y: 20, width: image.width - 40, text: "Ruby で字幕を描く", color: "#ffffff", align: :center, outline: "#000000", outline_width: 2)
+image.write("caption.png")
 ~~~
 
 ## Development
