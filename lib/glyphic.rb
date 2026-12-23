@@ -745,10 +745,13 @@ module Glyphic
       @fonts = fonts
       @line_height = fonts.map(&:line_height).max
       @ascent = fonts.map(&:ascent).max
-      @descent = fonts.map(&:descent).max
     end
 
-    attr_reader :line_height, :ascent, :descent
+    attr_reader :line_height, :ascent
+
+    def descent
+      @fonts.map(&:descent).max
+    end
 
     def glyph?(character)
       @fonts.any? { |font| font.glyph?(character) }
