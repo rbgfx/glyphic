@@ -749,11 +749,16 @@ module Glyphic
           result << current unless continued && current.empty?
         elsif width && wrap
           current = +""
+          current_width = 0
           expanded.each_char do |character|
-            if !current.empty? && Layout.width(current, font) + Layout.width(character, font) > width
+            advance = Layout.width(character, font)
+            if !current.empty? && current_width + advance > width
               result << current
               current = +""
+              current_width = 0
             end
+            current_width += font.kerning(current[-1], character) unless current.empty?
+            current_width += advance
             current << character
           end
           result << current
