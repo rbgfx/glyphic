@@ -343,14 +343,26 @@ module Glyphic
           @reader.u16(@hmtx, (@metric_count - 1) * 4)
         end
         scale = @size / @units_per_em
-        points, end_points, x_min, y_min, x_max, y_max, = @cff ? cff_outline(index) : outline(index, [])
+        points, end_points, x_min, y_min, x_max, y_max, _, placed_by = @cff ? cff_outline(index) : outline(index, [])
         return Glyph.new(advance: (advance * scale).round, bearing_x: 0, bearing_y: 0, width: 0, height: 0, alpha: "".b) if points.empty?
+        unless @cff || (shift = bearing_shift(placed_by)).zero?
+          points = points.map { |x, y| [x + shift, y] }
+          x_min += shift
+          x_max += shift
+        end
         return antialiased_glyph(points, end_points, x_min, y_min, x_max, y_max, scale, (advance * scale).round) if @antialias
 
         width = [(x_max - x_min) * scale, 1].max.ceil
         height = [(y_max - y_min) * scale, 1].max.ceil
         alpha = rasterize(points, end_points, x_min, y_min, x_max, y_max, width, height, scale)
         Glyph.new(advance: (advance * scale).round, bearing_x: (x_min * scale).floor, bearing_y: (y_max * scale).ceil, width: width, height: height, alpha: alpha)
+      end
+
+      # The left side bearing places an outline, which can be stored at another horizontal position.
+      def bearing_shift(index)
+        position = index < @metric_count ? index * 4 + 2 : @metric_count * 4 + (index - @metric_count) * 2
+        bearing = @hmtx.byteslice(position, 2)&.unpack1("s>")
+        bearing ? bearing - @reader.i16(@glyf, glyph_offset(index) + 2) : 0
       end
 
       def cff_outline(index)
@@ -365,7 +377,7 @@ module Glyphic
 
         offset = glyph_offset(index)
         finish = glyph_offset(index + 1)
-        return [[], [], 0, 0, 0, 0, []] if finish <= offset
+        return [[], [], 0, 0, 0, 0, [], index] if finish <= offset
 
         glyph = @reader.slice(@glyf, offset, finish - offset)
         contours = @reader.i16(glyph, 0)
@@ -390,7 +402,7 @@ module Glyphic
         raw_points = xs[0].zip(ys[0]).map { |x, y| [x, y] }
         x_min, y_min, x_max, y_max = @reader.slice(glyph, 2, 8).unpack("s>4")
         points, flattened_end_points = flatten_contours(raw_points, flags, end_points)
-        [points, flattened_end_points, x_min, y_min, x_max, y_max, raw_points]
+        [points, flattened_end_points, x_min, y_min, x_max, y_max, raw_points, index]
       end
 
       def glyph_offset(index)
@@ -407,6 +419,7 @@ module Glyphic
         points = []
         reference_points = []
         end_points = []
+        placed_by = index
         loop do
           flags = @reader.u16(glyph, cursor)
           component_index = @reader.u16(glyph, cursor + 2)
@@ -425,6 +438,7 @@ module Glyphic
           a, b, c, d = component_transform(glyph, flags, cursor)
           cursor += transform_size(flags)
           component = outline(component_index, stack + [index])
+          placed_by = component[7] if flags.anybits?(512)
           component_points = component[0]
           transformed = component_points.map { |x, y| [x * a + y * c, x * b + y * d] }
           transformed_reference = component[6].map { |x, y| [x * a + y * c, x * b + y * d] }
@@ -448,7 +462,7 @@ module Glyphic
         end
         x_values = points.map(&:first)
         y_values = points.map(&:last)
-        [points, end_points, x_values.min.to_i, y_values.min.to_i, x_values.max.to_i, y_values.max.to_i, reference_points]
+        [points, end_points, x_values.min.to_i, y_values.min.to_i, x_values.max.to_i, y_values.max.to_i, reference_points, placed_by]
       end
 
       def flatten_contours(points, flags, end_points)

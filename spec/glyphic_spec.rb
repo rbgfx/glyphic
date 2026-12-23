@@ -279,15 +279,29 @@ RSpec.describe Glyphic do
 
   it "renders partial coverage for antialiased TrueType glyphs" do
     glyph = [1, 256, 0, 1280, 512].pack("s>5") + [3, 0].pack("n2") + [1, 1, 1, 1].pack("C4") + [256, 1024, 0, -1024, 0, 0, 512, 0].pack("s>8")
-    font = load_ttf(size: 2, glyph: glyph, antialias: true)
+    metrics = [1024, 256].pack("n2") * 3
+    font = load_ttf(size: 2, glyph: glyph, antialias: true, hmtx: metrics)
 
     expect(font.glyph("A").to_h.slice(:bearing_x, :bearing_y, :width, :height)).to eq(bearing_x: 0, bearing_y: 1, width: 3, height: 1)
     expect(font.glyph("A").alpha.bytes).to eq([128, 255, 128])
-    expect(load_ttf(size: 2, glyph: glyph).glyph("A").alpha.bytes).to eq([255, 255])
+    expect(load_ttf(size: 2, glyph: glyph, hmtx: metrics).glyph("A").alpha.bytes).to eq([255, 255])
 
     image = Tessel::Image.new(3, 2)
     font.draw(image, 0, 0, "A", color: "#ff0000")
     expect(3.times.map { |x| image[x, 1] }).to eq([[255, 0, 0, 128], [255, 0, 0, 255], [255, 0, 0, 128]])
+  end
+
+  it "places TrueType outlines at their left side bearing" do
+    square = [1, 0, 0, 1024, 1024].pack("s>5") + [3, 0].pack("n2") + [1, 1, 1, 1].pack("C4") + [0, 1024, 0, -1024, 0, 0, 1024, 0].pack("s>8")
+    composite = ->(flags) { [-1, 0, 0, 1024, 1024, flags, 1, 0].pack("s>5n3") }
+    outlines = square + composite.call(2) + composite.call(0x202)
+    offsets = [0, 0, square.bytesize, square.bytesize + 16, square.bytesize + 32]
+    font = load_ttf(
+      maxp: [1, 0, 4].pack("n3"), glyf: outlines, loca: offsets.pack("N5"), hmtx: [1024, 0, 1024, 205, 1024, 512].pack("n6") + [-1024].pack("s>"),
+      cmap: [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 28, 0, 1, 65, 67, 1].pack("n2N6")
+    )
+
+    expect(%w[A B C].map { |character| font.glyph(character).bearing_x }).to eq([2, 5, 2])
   end
 
   it "loads a face from a TrueType collection" do

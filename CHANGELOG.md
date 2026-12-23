@@ -12,6 +12,7 @@
 - Fix character wrapping, which raised `FrozenError`, and `draw_text_box` with `wrap: nil`.
 - Stop adding blank lines when a run of spaces wraps, and treat CRLF as a line break.
 - Load BDF fonts whose properties contain non-UTF-8 text.
+- Place TrueType outlines at their left side bearing. Some glyphs, such as `#` and `>` in Times New Roman Italic, were drawn more than a pixel away at 24 pixels.
 - Reject invalid TrueType sizes, units per em, and contours, and bound character map ranges.
 - Add `antialias: true` to `Glyphic.load` for smooth TrueType glyph edges.
 - Load TrueType collections (`.ttc`), with `index:` to choose a face, and fonts with the `true` signature.
