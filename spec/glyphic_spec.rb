@@ -335,6 +335,29 @@ RSpec.describe Glyphic do
     expect(wrap.call("Rubyで描く word", 5)).to eq(["Rubyで", "描く", "word"])
   end
 
+  it "keeps half-width and quotation marks off the start of a line in Japanese text" do
+    font = Glyphic.default
+    wrap = ->(text, width) { Glyphic::Layout.lines(text, font, width: width * 6, wrap: :word) }
+    expect(wrap.call("すごい!本当?", 3)).to eq(%w[すご い!本 当?])
+    expect(wrap.call("値は“高い”です", 3)).to eq(%w[値は “高 い”で す])
+  end
+
+  it "measures a paragraph as draw_text_box draws it" do
+    font = Glyphic.default
+    text = "HHH HHH HHH HHH\nHH"
+    [font, Glyphic::Chain.new(font)].each do |renderer|
+      expect(renderer.measure(text, width: 42)).to eq([42, 27])
+      expect(renderer.measure(text, width: 30, wrap: :char, line_spacing: 1.5)).to eq([30, 50])
+
+      image = Tessel::Image.new(60, 60)
+      renderer.draw_text_box(image, x: 0, y: 0, width: 42, text: text, line_spacing: 1.5)
+      height = renderer.measure(text, width: 42, line_spacing: 1.5).last
+      drawn = (0...60).select { |y| (0...60).any? { |x| image[x, y].last.positive? } }
+      expect(drawn.last).to eq(height - 1 - (font.line_height - 7))
+    end
+    expect(font.measure("", width: 42)).to eq([0, 0])
+  end
+
   it "does not insert blank lines when a run of spaces wraps" do
     expect(Glyphic::Layout.lines("AAA   BBB", Glyphic.default, width: 18, wrap: :word)).to eq(%w[AAA BBB])
     expect(Glyphic::Layout.lines("  AA\n\nB", Glyphic.default, width: 24, wrap: :word)).to eq(["  AA", "", "B"])

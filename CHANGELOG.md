@@ -2,16 +2,17 @@
 
 ## [Unreleased]
 
+- Accept `width:`, `wrap:`, and `line_spacing:` in `measure`, which returns the size of wrapped text, so that you can place something below a paragraph.
 - Add `Glyphic.system_font`, which loads an installed font by name on macOS and Linux.
 - Wrap long lines with `wrap: :char` many times faster.
 - Add `outline:` and `outline_width:` to `draw`, `draw_text_box`, and `render`, which keep text readable on photos and game screens.
 - Read a font file once instead of twice, which opens large collections such as Songti about three times faster.
-- Wrap Chinese and Japanese text, which has no spaces, between characters in `wrap: :word`, and keep punctuation off the start of a line.
+- Wrap Chinese and Japanese text, which has no spaces, between characters in `wrap: :word`, and keep punctuation off the start of a line, including half-width `!` and `?`.
 - Wrap long lines of text faster.
 - Add the missing ASCII punctuation to the built-in font, which drew `,`, `(`, `/`, `%`, and 22 other symbols as `?`.
 - Load OpenType fonts with CFF outlines (`.otf` and `.ttc`), such as Noto Sans CJK and Hiragino.
 - Speed up TrueType glyph rasterization and glyph cache lookups.
-- Apply horizontal kerning pairs from `GPOS` tables and from TrueType and Apple `kern` tables, which were ignored.
+- Apply horizontal kerning pairs from `GPOS` tables and from TrueType and Apple `kern` tables, which were ignored. Text in fonts that have such pairs becomes narrower, so lines can wrap at other places and image snapshots change.
 - Fix character wrapping, which raised `FrozenError`, and `draw_text_box` with `wrap: nil`.
 - Stop adding blank lines when a run of spaces wraps, and treat CRLF as a line break.
 - Load BDF fonts whose properties contain non-UTF-8 text.

@@ -87,6 +87,29 @@ full name for another style, such as <code>"Menlo Bold"</code>. The search cover
 the system and user font folders of macOS and Linux. The first call reads the
 names of all installed fonts, which took about 0.2 seconds for 1,400 files.
 
+### Paragraphs
+
+<code>draw_text_box</code> wraps text to a width in pixels. Call
+<code>measure</code> with the same <code>width:</code> to get the size of the
+wrapped text, for example to place something below it:
+
+~~~ruby
+card = Tessel::Image.new(220, 64, fill: "#ffffff")
+font = Glyphic.default
+text = "Glyphic wraps this paragraph to the width of its column."
+_, height = font.measure(text, width: 200, line_spacing: 1.5)
+font.draw_text_box(card, x: 10, y: 10, width: 200, text: text, color: "#111827", line_spacing: 1.5)
+font.draw_text_box(card, x: 10, y: 10 + height + 8, width: 200, text: "by rbgfx", color: "#6b7280", align: :right)
+card.write("card.png")
+~~~
+
+Set <code>align:</code> to <code>:left</code> (the default),
+<code>:center</code>, or <code>:right</code>. Set <code>wrap:</code> to
+<code>:word</code> (the default), <code>:char</code>, or <code>nil</code> to break
+only at newlines. A word that is wider than the box stays whole with
+<code>:word</code> and extends past the edge. The first value that
+<code>measure</code> returns is then larger than <code>width:</code>.
+
 ### Smooth edges
 
 Pass <code>antialias: true</code> to smooth the edges of outline glyphs when

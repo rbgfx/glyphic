@@ -91,9 +91,8 @@ module Glyphic
       @glyphs[character.to_s.codepoints.first] || @fallback || @glyphs[63] || blank_glyph
     end
 
-    def measure(text)
-      lines = Layout.lines(text, self)
-      [(lines.map { |line| Layout.width(line, self) }.max || 0).ceil, lines.length * line_height]
+    def measure(text, width: nil, wrap: :word, line_spacing: 1.0)
+      Layout.size(text, self, width: width, wrap: wrap, line_spacing: line_spacing)
     end
 
     def text_width(text)
@@ -710,12 +709,19 @@ module Glyphic
   module Layout
     # Chinese and Japanese text has no spaces, so a line can break beside any character that is not listed here.
     IDEOGRAPHIC = '\p{Han}\p{Hiragana}\p{Katakana}\u3000-\u303F\u30FB\u30FC\uFF00-\uFF65'
-    NO_LINE_START = '、。，．・：；？！）」』】〕〉》］｝ー々ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ\)\]\}'
-    NO_LINE_END = '（「『【〔〈《［｛\(\[\{'
+    NO_LINE_START = '、。，．・：；？！）」』】〕〉》］｝ー々ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶゝゞヽヾ〜～…‥％”’｡｣､･ｰﾞﾟ\)\]\}!?,.:;%'
+    NO_LINE_END = '（「『【〔〈《［｛“‘｢\(\[\{'
     WORD_BREAK = /(?<=\s)|(?=\s)|(?:(?<=[#{IDEOGRAPHIC}])|(?=[#{IDEOGRAPHIC}]))(?<![#{NO_LINE_END}])(?![#{NO_LINE_START}])/
     private_constant :IDEOGRAPHIC, :NO_LINE_START, :NO_LINE_END, :WORD_BREAK
 
     module_function
+
+    def size(text, font, width:, wrap:, line_spacing:)
+      lines = lines(text, font, width: width, wrap: wrap)
+      return [0, 0] if lines.empty?
+
+      [lines.map { |line| width(line, font) }.max.ceil, (font.line_height * line_spacing * (lines.length - 1)).round + font.line_height]
+    end
 
     def width(text, font)
       previous = nil
@@ -895,9 +901,8 @@ module Glyphic
       Renderer.draw(self, target, x, y, text, color: color, **options)
     end
 
-    def measure(text)
-      lines = Layout.lines(text, self)
-      [(lines.map { |line| Layout.width(line, self) }.max || 0).ceil, lines.length * line_height]
+    def measure(text, width: nil, wrap: :word, line_spacing: 1.0)
+      Layout.size(text, self, width: width, wrap: wrap, line_spacing: line_spacing)
     end
 
     def text_width(text)
