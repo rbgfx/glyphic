@@ -604,25 +604,27 @@ module Glyphic
 
     def lines(text, font, width: nil, wrap: nil, tab_width: 4)
       result = []
-      text.to_s.split("\n", -1).each do |raw|
+      text.to_s.split(/\r?\n/, -1).each do |raw|
         expanded = raw.gsub("\t", " " * tab_width)
-        if width && wrap.to_sym == :word
+        if width && wrap&.to_sym == :word
           current = +""
+          continued = false
           expanded.split(/(?<=\s)|(?=\s)/).each do |chunk|
             if !current.empty? && Layout.width(current, font) + Layout.width(chunk, font) > width
               result << current.rstrip
               current = chunk.lstrip
-            else
+              continued = true
+            elsif !(continued && current.empty? && chunk.strip.empty?)
               current << chunk
             end
           end
-          result << current
+          result << current unless continued && current.empty?
         elsif width && wrap
           current = +""
           expanded.each_char do |character|
             if !current.empty? && Layout.width(current, font) + Layout.width(character, font) > width
               result << current
-              current = ""
+              current = +""
             end
             current << character
           end

@@ -210,6 +210,29 @@ RSpec.describe Glyphic do
     expect(font.measure("AB")).to eq([15, 10])
   end
 
+  it "wraps by character" do
+    expect(Glyphic::Layout.lines("AAAABB\nC", Glyphic.default, width: 12, wrap: :char)).to eq(%w[AA AA BB C])
+  end
+
+  it "leaves text unwrapped in a text box without a wrap mode" do
+    image = Tessel::Image.new(30, 9)
+    expected = Glyphic.default.draw(Tessel::Image.new(30, 9), 0, 0, "AB CD")
+
+    Glyphic.default.draw_text_box(image, x: 0, y: 0, width: 12, text: "AB CD", wrap: nil)
+
+    expect(image.bytes).to eq(expected.bytes)
+  end
+
+  it "does not insert blank lines when a run of spaces wraps" do
+    expect(Glyphic::Layout.lines("AAA   BBB", Glyphic.default, width: 18, wrap: :word)).to eq(%w[AAA BBB])
+    expect(Glyphic::Layout.lines("  AA\n\nB", Glyphic.default, width: 24, wrap: :word)).to eq(["  AA", "", "B"])
+  end
+
+  it "treats CRLF as a line break" do
+    font = Glyphic.default
+    expect(font.render("A\r\nB").bytes).to eq(font.render("A\nB").bytes)
+  end
+
   # Glyphs 1 and 2 are 1024-unit squares mapped to "A" and "B", with a 1024-unit advance.
   def load_ttf(size: 10, units_per_em: 1024, glyph: nil, cmap: nil, **tables)
     Dir.mktmpdir do |directory|
