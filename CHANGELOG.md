@@ -8,7 +8,7 @@
 - Add the missing ASCII punctuation to the built-in font, which drew `,`, `(`, `/`, `%`, and 22 other symbols as `?`.
 - Load OpenType fonts with CFF outlines (`.otf` and `.ttc`), such as Noto Sans CJK and Hiragino.
 - Speed up TrueType glyph rasterization and glyph cache lookups.
-- Apply horizontal kerning pairs from TrueType `kern` tables, which were ignored.
+- Apply horizontal kerning pairs from `GPOS` tables and from TrueType and Apple `kern` tables, which were ignored.
 - Fix character wrapping, which raised `FrozenError`, and `draw_text_box` with `wrap: nil`.
 - Stop adding blank lines when a run of spaces wraps, and treat CRLF as a line break.
 - Load BDF fonts whose properties contain non-UTF-8 text.

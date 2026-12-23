@@ -4,6 +4,7 @@ require "tessel"
 
 require_relative "glyphic/version"
 require_relative "glyphic/cff"
+require_relative "glyphic/gpos"
 
 module Glyphic
   class Error < StandardError; end
@@ -236,7 +237,7 @@ module Glyphic
         @glyph_count = reader.u16(@maxp, 4)
         @metric_count = reader.u16(@hhea, 34)
         @cmap = build_cmap(reader.tables.fetch("cmap"))
-        @kern = build_kern(reader.tables["kern"])
+        @kern = build_kerning
         ascent = reader.i16(@hhea, 4) * @size / @units_per_em
         descent = -reader.i16(@hhea, 6) * @size / @units_per_em
         super({}, line_height: (ascent + descent).ceil, ascent: ascent.ceil, descent: descent.ceil)
@@ -278,21 +279,34 @@ module Glyphic
         format == 12 ? cmap12(subtable) : cmap4(subtable)
       end
 
-      def build_kern(data)
-        return if data.nil? || @reader.u16(data, 0) != 0
+      # A font whose kerning data is damaged is still usable without it.
+      def build_kerning
+        gpos = GPOS.new(@reader) if @reader.tables.key?("GPOS")
+        return gpos unless gpos.nil? || gpos.empty?
 
+        build_kern(@reader.tables["kern"]) if @reader.tables.key?("kern")
+      rescue UnsupportedError
+        nil
+      end
+
+      def build_kern(data)
+        # Apple fonts use version 1, which has a longer header and other coverage bits.
+        apple = @reader.u16(data, 0) == 1
+        header = apple ? 8 : 6
         pairs = {}
-        offset = 4
-        @reader.u16(data, 2).times do
-          length = @reader.u16(data, offset + 2)
+        offset = apple ? 8 : 4
+        (apple ? @reader.u32(data, 4) : @reader.u16(data, 2)).times do
+          length = apple ? @reader.u32(data, offset) : @reader.u16(data, offset + 2)
           coverage = @reader.u16(data, offset + 4)
-          if coverage & 0xff07 == 1
-            base = offset + 6
+          if apple ? coverage & 0xe0ff == 0 : coverage & 0xff07 == 1
+            base = offset + header
             @reader.u16(data, base).times do |index|
               left, right, value = @reader.slice(data, base + 8 + index * 6, 6).unpack("n2s>")
               pairs[[left, right]] = value
             end
           end
+          break if length < header
+
           offset += length
         end
         pairs

@@ -19,6 +19,7 @@ Glyphic loads BDF bitmap fonts and TrueType and OpenType outlines, measures UTF-
 
 - BDF bitmap font loading.
 - TrueType and OpenType (.ttf, .otf, .ttc) outline loading and rasterization.
+- Pair kerning from GPOS and kern tables.
 - UTF-8 text measurement, wrapping, and text boxes.
 - Fallback chains for missing glyphs.
 - Direct rendering into Tessel images.

@@ -210,6 +210,41 @@ RSpec.describe Glyphic do
     expect(font.measure("AB")).to eq([15, 10])
   end
 
+  it "applies horizontal kerning pairs from an Apple kern table" do
+    subtable = [20, 0, 0, 1, 0, 0, 0, 1, 2, -512].pack("Nn8s>")
+
+    expect(load_ttf(kern: [0x10000, 1].pack("N2") + subtable).kerning("A", "B")).to eq(-5.0)
+    expect(load_ttf(kern: [0x10000, 1].pack("N2") + subtable.sub("\0\0\0\x14\0".b, "\0\0\0\x14\x80".b)).kerning("A", "B")).to eq(0)
+  end
+
+  it "applies kerning pairs from a GPOS table instead of the kern table" do
+    kern = [0, 1, 0, 20, 1, 1, 0, 0, 0, 1, 2].pack("n11") + [-1024].pack("s>")
+    font = load_ttf(kern: kern, GPOS: gpos([2, glyph_pairs]))
+
+    expect(font.kerning("A", "B")).to eq(-5.0)
+    expect(font.kerning("B", "A")).to eq(0)
+    expect(font.kerning("A", "?")).to eq(0)
+    expect(font.measure("AB")).to eq([15, 10])
+  end
+
+  it "applies kerning between glyph classes in a GPOS extension lookup" do
+    coverage = [2, 1, 1, 2, 0].pack("n5")
+    classes = [1, 2, 1, 1].pack("n4")
+    pairs = [2, 24, 4, 0, 34, 34, 2, 2].pack("n8") + [0, 0, -256, 128].pack("s>4") + coverage + classes
+    font = load_ttf(GPOS: gpos([9, [1, 2, 8].pack("n2N") + pairs]))
+
+    expect(%w[AA AB BA BB].map { |pair| font.kerning(*pair.chars) }).to eq([0, 0, -2.5, 1.25])
+  end
+
+  it "draws fonts with damaged kerning tables without kerning" do
+    table = gpos([2, glyph_pairs])
+
+    (0..table.bytesize - 3).each do |length|
+      expect(load_ttf(GPOS: table.byteslice(0, length)).kerning("A", "B")).to eq(0)
+    end
+    expect(load_ttf(kern: [0x10000, 0xffff_ffff, 0, 0, 0, 0, 0, 0].pack("N3n5")).text_width("AB")).to eq(20)
+  end
+
   it "wraps by character" do
     expect(Glyphic::Layout.lines("AAAABB\nC", Glyphic.default, width: 12, wrap: :char)).to eq(%w[AA AA BB C])
   end
@@ -355,6 +390,18 @@ RSpec.describe Glyphic do
       File.binwrite(path, ttf(units_per_em:, glyph:, cmap:, **tables))
       return Glyphic.load(path, size:, antialias:)
     end
+  end
+
+  # A GPOS table with a kern feature that refers to one lookup of the given type.
+  def gpos(lookup)
+    type, subtable = lookup
+    features = [1].pack("n") + "kern" + [8, 0, 1, 0].pack("n4")
+    [1, 0, 0, 10, 10 + features.bytesize].pack("n5") + features + [1, 4, type, 0, 1, 8].pack("n6") + subtable
+  end
+
+  # Moves glyph 2 by -512 units after glyph 1. Each record also holds a horizontal placement and a second value.
+  def glyph_pairs
+    [1, 12, 5, 4, 1, 18, 1, 1, 1, 1, 2, 7, -512, 9].pack("n11s>3")
   end
 
   def load_otf(charstrings, subroutines: [], cff: nil)
