@@ -200,4 +200,43 @@ RSpec.describe Glyphic do
 
     expect(alpha.getbyte(5 * 10 + 5)).to eq(255)
   end
+
+  it "applies horizontal kerning pairs from a kern table" do
+    pairs = [[1, 2, -512]]
+    subtable = [0, 14 + pairs.length * 6, 1, pairs.length, 0, 0, 0].pack("n7") + pairs.flatten.pack("n2s>")
+    font = load_ttf(kern: [0, 1].pack("n2") + subtable)
+
+    expect(font.kerning("A", "B")).to eq(-5.0)
+    expect(font.measure("AB")).to eq([15, 10])
+  end
+
+  # Glyphs 1 and 2 are 1024-unit squares mapped to "A" and "B", with a 1024-unit advance.
+  def load_ttf(size: 10, units_per_em: 1024, glyph: nil, cmap: nil, **tables)
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "font.ttf")
+      File.binwrite(path, ttf(units_per_em:, glyph:, cmap:, **tables))
+      return Glyphic.load(path, size:)
+    end
+  end
+
+  def ttf(units_per_em: 1024, glyph: nil, cmap: nil, base: 0, **tables)
+    glyph ||= [1, 0, 0, 1024, 1024].pack("s>5") + [3, 0].pack("n2") + [1, 1, 1, 1].pack("C4") + [0, 1024, 0, -1024, 0, 0, 1024, 0].pack("s>8")
+    glyph += "\0".b if glyph.bytesize.odd?
+    tables = {
+      head: "\0".b * 18 + [units_per_em].pack("n") + "\0".b * 30 + [1, 0].pack("n2"),
+      hhea: [1, 0, units_per_em, 0].pack("n2s>2") + "\0".b * 26 + [3].pack("n"),
+      maxp: [1, 0, 3].pack("n3"),
+      hmtx: [1024, 0].pack("n2") * 3,
+      loca: [0, 0, glyph.bytesize, glyph.bytesize * 2].pack("N4"),
+      glyf: glyph * 2,
+      cmap: cmap || [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 28, 0, 1, 65, 66, 1].pack("n2N6")
+    }.merge(tables)
+    offset = base + 12 + tables.length * 16
+    directory = "\0\1\0\0".b + [tables.length, 0, 0, 0].pack("n4")
+    tables.each do |tag, data|
+      directory << tag.to_s << [0, offset, data.bytesize].pack("N3")
+      offset += data.bytesize
+    end
+    directory + tables.values.join
+  end
 end

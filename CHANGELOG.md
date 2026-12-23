@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Speed up TrueType glyph rasterization and glyph cache lookups.
+- Apply horizontal kerning pairs from TrueType `kern` tables, which were ignored.
 
 ## [0.1.2] - 2026-09-26
 

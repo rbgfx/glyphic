@@ -59,7 +59,7 @@ module Glyphic
 
     def measure(text)
       lines = Layout.lines(text, self)
-      [lines.map { |line| Layout.width(line, self) }.max.to_i, lines.length * line_height]
+      [(lines.map { |line| Layout.width(line, self) }.max || 0).ceil, lines.length * line_height]
     end
 
     def text_width(text)
@@ -273,7 +273,7 @@ module Glyphic
         @reader.u16(data, 2).times do
           length = @reader.u16(data, offset + 2)
           coverage = @reader.u16(data, offset + 4)
-          if coverage & 0xff == 0
+          if coverage & 0xff07 == 1
             base = offset + 6
             @reader.u16(data, base).times do |index|
               left, right, value = @reader.slice(data, base + 8 + index * 6, 6).unpack("n2s>")
@@ -648,7 +648,7 @@ module Glyphic
         line.each_char do |character|
           glyph = font.glyph(character)
           cursor += font.kerning(previous, character) if previous
-          draw_glyph(target, glyph, cursor + glyph.bearing_x, line_y + font.ascent - glyph.bearing_y, color)
+          draw_glyph(target, glyph, (cursor + glyph.bearing_x).round, line_y + font.ascent - glyph.bearing_y, color)
           cursor += glyph.advance
           previous = character
         end
@@ -718,7 +718,7 @@ module Glyphic
 
     def measure(text)
       lines = Layout.lines(text, self)
-      [lines.map { |line| Layout.width(line, self) }.max.to_i, lines.length * line_height]
+      [(lines.map { |line| Layout.width(line, self) }.max || 0).ceil, lines.length * line_height]
     end
 
     def draw_text_box(target, x:, y:, width:, text:, color: [255, 255, 255, 255], align: :left, wrap: :word, line_spacing: 1.0, **options)
