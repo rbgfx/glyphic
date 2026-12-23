@@ -274,6 +274,21 @@ RSpec.describe Glyphic do
     expect(3.times.map { |x| image[x, 1] }).to eq([[255, 0, 0, 128], [255, 0, 0, 255], [255, 0, 0, 128]])
   end
 
+  it "loads a face from a TrueType collection" do
+    first = ttf(base: 20, hmtx: [512, 0].pack("n2") * 3)
+    collection = "ttcf".b + [0x10000, 2, 20, 20 + first.bytesize].pack("N4") + first + ttf(base: 20 + first.bytesize)
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "fonts.ttc")
+      File.binwrite(path, collection)
+
+      expect(Glyphic.load(path, size: 10).text_width("A")).to eq(5)
+      expect(Glyphic.load(path, size: 10, index: 1).text_width("A")).to eq(10)
+      [-1, 2].each { |index| expect { Glyphic.load(path, index: index) }.to raise_error(ArgumentError, /font index/) }
+      File.binwrite(path, collection.byteslice(0, 14))
+      expect { Glyphic.load(path) }.to raise_error(Glyphic::UnsupportedError, /invalid TrueType/)
+    end
+  end
+
   # Glyphs 1 and 2 are 1024-unit squares mapped to "A" and "B", with a 1024-unit advance.
   def load_ttf(size: 10, units_per_em: 1024, glyph: nil, cmap: nil, antialias: false, **tables)
     Dir.mktmpdir do |directory|

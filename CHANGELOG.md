@@ -9,6 +9,7 @@
 - Load BDF fonts whose properties contain non-UTF-8 text.
 - Reject invalid TrueType sizes, units per em, and contours, and bound character map ranges.
 - Add `antialias: true` to `Glyphic.load` for smooth TrueType glyph edges.
+- Load TrueType collections (`.ttc`), with `index:` to choose a face, and fonts with the `true` signature.
 
 ## [0.1.2] - 2026-09-26
 

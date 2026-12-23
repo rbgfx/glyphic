@@ -180,16 +180,16 @@ module Glyphic
     class Reader
       attr_reader :bytes, :tables
 
-      def initialize(bytes)
+      def initialize(bytes, directory = 0)
         @bytes = bytes.b
         @tables = {}
-        raise UnsupportedError, "invalid TrueType table directory" unless @bytes.bytesize >= 12
+        raise UnsupportedError, "invalid TrueType table directory" unless @bytes.bytesize >= directory + 12
 
-        count = @bytes.byteslice(4, 2).unpack1("n")
-        raise UnsupportedError, "invalid TrueType table directory" if 12 + count * 16 > @bytes.bytesize
+        count = @bytes.byteslice(directory + 4, 2).unpack1("n")
+        raise UnsupportedError, "invalid TrueType table directory" if directory + 12 + count * 16 > @bytes.bytesize
 
         count.times do |index|
-          tag, _checksum, offset, length = @bytes.byteslice(12 + index * 16, 16).unpack("a4N3")
+          tag, _checksum, offset, length = @bytes.byteslice(directory + 12 + index * 16, 16).unpack("a4N3")
           raise UnsupportedError, "invalid TrueType table data" if offset > @bytes.bytesize || length > @bytes.bytesize - offset
 
           @tables[tag] = @bytes.byteslice(offset, length)
@@ -617,11 +617,24 @@ module Glyphic
       end
     end
 
-    def load(path, size: 16, antialias: false)
-      Font.new(Reader.new(File.binread(path)), size, antialias: antialias)
+    def load(path, size: 16, antialias: false, index: 0)
+      bytes = File.binread(path)
+      directory = bytes.start_with?("ttcf") ? collection_directory(bytes, index) : 0
+      raise UnsupportedError, "CFF fonts are not supported" if bytes.byteslice(directory, 4) == "OTTO"
+
+      Font.new(Reader.new(bytes, directory), size, antialias: antialias)
     rescue KeyError => error
       raise UnsupportedError, "TrueType font is missing required table: #{error.message}"
     end
+
+    def collection_directory(bytes, index)
+      count = bytes.byteslice(8, 4).to_s.unpack1("N")
+      raise UnsupportedError, "invalid TrueType collection" unless count && bytes.bytesize >= 12 + count * 4
+      raise ArgumentError, "font index must be between 0 and #{count - 1}" unless index.is_a?(Integer) && index.between?(0, count - 1)
+
+      bytes.unpack1("N", offset: 12 + index * 4)
+    end
+    private_class_method :collection_directory
   end
 
   module Layout
@@ -771,12 +784,12 @@ module Glyphic
 
   module_function
 
-  def load(path, size: nil, antialias: false, **_options)
+  def load(path, size: nil, antialias: false, index: 0, **_options)
     bytes = File.binread(path)
     if bytes.start_with?("STARTFONT")
       BDF.load(path)
-    elsif bytes.start_with?("\x00\x01\x00\x00")
-      TrueType.load(path, size: size || 16, antialias: antialias)
+    elsif bytes.start_with?("\x00\x01\x00\x00", "true", "ttcf")
+      TrueType.load(path, size: size || 16, antialias: antialias, index: index)
     elsif bytes.start_with?("OTTO")
       raise UnsupportedError, "CFF fonts are not supported"
     else

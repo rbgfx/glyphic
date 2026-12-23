@@ -18,7 +18,7 @@ Glyphic loads BDF bitmap fonts and TrueType outlines, measures UTF-8 text, and d
 ## Features
 
 - BDF bitmap font loading.
-- TrueType (.ttf) outline loading and rasterization.
+- TrueType (.ttf, .ttc) outline loading and rasterization.
 - UTF-8 text measurement, wrapping, and text boxes.
 - Fallback chains for missing glyphs.
 - Direct rendering into Tessel images.
@@ -63,6 +63,9 @@ image.write("hello.png")
 
 Load an external font with <code>Glyphic.load(path)</code>. BDF and TrueType
 fonts are supported; CFF/OpenType outlines are currently unsupported.
+
+For a TrueType collection (.ttc), choose a face with <code>index:</code>. The
+default is the first face.
 
 Pass <code>antialias: true</code> to smooth the edges of TrueType glyphs when
 drawing on a Tessel image:
