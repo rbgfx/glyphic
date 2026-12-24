@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-24
+
+Text in many fonts is slightly narrower because kerning is applied now, so lines can wrap at other places. Update image snapshots of text after you upgrade.
 
 - Accept `width:`, `wrap:`, and `line_spacing:` in `measure`, which returns the size of wrapped text, so that you can place something below a paragraph.
 - Add `Glyphic.system_font`, which loads an installed font by name on macOS and Linux.
