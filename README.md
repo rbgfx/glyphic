@@ -145,6 +145,15 @@ Glyphic.default.draw_text_box(log, x: 4, y: 4, width: 132, text: "See https://ex
 log.write("log.png")
 ~~~
 
+Pass <code>max_lines:</code> to cut text that is too long, such as the title of an
+article on a card. The last line then ends in an ellipsis:
+
+~~~ruby
+cover = Tessel::Image.new(140, 40, fill: "#ffffff")
+Glyphic.default.draw_text_box(cover, x: 4, y: 4, width: 132, text: "How we cut the build time of our Ruby extension in half", color: "#111827", max_lines: 2)
+cover.write("cover.png")
+~~~
+
 To place text in the middle or at the bottom of a box, pass the
 <code>height:</code> of the box and <code>valign:</code>, which is
 <code>:top</code> (the default), <code>:middle</code>, or <code>:bottom</code>:

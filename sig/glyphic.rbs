@@ -22,10 +22,10 @@ module Glyphic
     def glyph?: (String character) -> bool
     def glyph: (String character) -> Glyph
     def kerning: (String left, String right) -> Numeric
-    def measure: (String text, ?width: Numeric?, ?wrap: Symbol?, ?line_spacing: Numeric) -> [Integer, Integer]
+    def measure: (String text, ?width: Numeric?, ?wrap: Symbol?, ?line_spacing: Numeric, ?max_lines: Integer?) -> [Integer, Integer]
     def text_width: (String text) -> Integer
     def draw: (untyped target, Integer x, Integer y, String text, ?color: untyped, ?baseline: bool, ?outline: untyped, ?outline_width: Integer, ?angle: Numeric, **untyped options) -> untyped
-    def draw_text_box: (untyped target, x: Integer, y: Integer, width: Integer, text: String, ?color: untyped, ?align: Symbol, ?height: Integer?, ?valign: Symbol, ?wrap: Symbol?, ?line_spacing: Numeric, ?outline: untyped, ?outline_width: Integer, ?angle: Numeric, **untyped options) -> untyped
+    def draw_text_box: (untyped target, x: Integer, y: Integer, width: Integer, text: String, ?color: untyped, ?align: Symbol, ?height: Integer?, ?valign: Symbol, ?wrap: Symbol?, ?line_spacing: Numeric, ?max_lines: Integer?, ?outline: untyped, ?outline_width: Integer, ?angle: Numeric, **untyped options) -> untyped
     def render: (String text, ?color: untyped, ?padding: Integer, ?outline: untyped, ?outline_width: Integer, ?angle: Numeric, **untyped options) -> untyped
   end
 

@@ -92,8 +92,8 @@ module Glyphic
       @glyphs[character.to_s.codepoints.first] || @fallback || @glyphs[63] || blank_glyph
     end
 
-    def measure(text, width: nil, wrap: :word, line_spacing: 1.0)
-      Layout.size(text, self, width: width, wrap: wrap, line_spacing: line_spacing)
+    def measure(text, width: nil, wrap: :word, line_spacing: 1.0, max_lines: nil)
+      Layout.size(text, self, width: width, wrap: wrap, line_spacing: line_spacing, max_lines: max_lines)
     end
 
     def text_width(text)
@@ -728,8 +728,8 @@ module Glyphic
 
     module_function
 
-    def size(text, font, width:, wrap:, line_spacing:)
-      lines = lines(text, font, width: width, wrap: wrap)
+    def size(text, font, width:, wrap:, line_spacing:, max_lines: nil)
+      lines = lines(text, font, width: width, wrap: wrap, max_lines: max_lines)
       return [0, 0] if lines.empty?
 
       [lines.map { |line| width(line, font) }.max.ceil, (font.line_height * line_spacing * (lines.length - 1)).round + font.line_height]
@@ -744,7 +744,9 @@ module Glyphic
       end
     end
 
-    def lines(text, font, width: nil, wrap: nil, tab_width: 4)
+    def lines(text, font, width: nil, wrap: nil, tab_width: 4, max_lines: nil)
+      raise ArgumentError, "max_lines must be a positive integer" unless max_lines.nil? || (max_lines.is_a?(Integer) && max_lines.positive?)
+
       result = []
       text.to_s.split(/\r?\n/, -1).each do |raw|
         words = width && %i[word break_word].include?(wrap&.to_sym)
@@ -775,7 +777,7 @@ module Glyphic
           result << expanded
         end
       end
-      result
+      max_lines && result.length > max_lines ? [*result.first(max_lines - 1), shorten(result[max_lines - 1], font, width)] : result
     end
 
     # macOS writes some file names with separate accents and voicing marks.
@@ -788,6 +790,14 @@ module Glyphic
       end
     end
     private_class_method :visible
+
+    def shorten(line, font, width)
+      dots = font.glyph?("…") ? "…" : "..."
+      line = line.rstrip
+      line = line.chop.rstrip while width && !line.empty? && Layout.width(line + dots, font) > width
+      line + dots
+    end
+    private_class_method :shorten
 
     def break_characters(text, font, width)
       result = []
@@ -830,13 +840,13 @@ module Glyphic
       image
     end
 
-    def draw_box(font, target, x:, y:, width:, text:, color:, align:, wrap:, line_spacing:, height: nil, valign: :top, **options)
+    def draw_box(font, target, x:, y:, width:, text:, color:, align:, wrap:, line_spacing:, height: nil, valign: :top, max_lines: nil, **options)
       raise ArgumentError, "valign must be :top, :middle, or :bottom" unless %i[top middle bottom].include?(valign)
       raise ArgumentError, "valign: #{valign.inspect} needs the height: of the box" if valign != :top && height.nil?
 
       pivot = [x, y]
 
-      lines = Layout.lines(text, font, width: width, wrap: wrap).each_with_index.map do |line, index|
+      lines = Layout.lines(text, font, width: width, wrap: wrap, max_lines: max_lines).each_with_index.map do |line, index|
         line_width = Layout.width(line, font)
         offset = case align
         when :center then (width - line_width) / 2
@@ -1019,8 +1029,8 @@ module Glyphic
       Renderer.draw(self, target, x, y, text, color: color, **options)
     end
 
-    def measure(text, width: nil, wrap: :word, line_spacing: 1.0)
-      Layout.size(text, self, width: width, wrap: wrap, line_spacing: line_spacing)
+    def measure(text, width: nil, wrap: :word, line_spacing: 1.0, max_lines: nil)
+      Layout.size(text, self, width: width, wrap: wrap, line_spacing: line_spacing, max_lines: max_lines)
     end
 
     def text_width(text)

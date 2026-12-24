@@ -367,6 +367,24 @@ RSpec.describe Glyphic do
     expect(font.measure("", width: 42)).to eq([0, 0])
   end
 
+  it "cuts text after a number of lines" do
+    font = described_class.default
+    text = "one two three four five"
+
+    expect(described_class::Layout.lines(text, font, width: 48, wrap: :word, max_lines: 2)).to eq(["one two", "three..."])
+    expect(described_class::Layout.lines(text, font, width: 48, wrap: :word, max_lines: 9)).to eq(["one two", "three", "four", "five"])
+    expect(described_class::Layout.lines("a\nb\nc", font, max_lines: 2)).to eq(%w[a b...])
+    expect(described_class::Layout.lines(text, font, width: 6, wrap: :word, max_lines: 1)).to eq(["..."])
+    expect(font.measure(text, width: 48, max_lines: 2)).to eq([48, 18])
+    expect { font.measure(text, width: 48, max_lines: 0) }.to raise_error(ArgumentError, /max_lines/)
+
+    short = Tessel::Image.new(60, 40)
+    expected = Tessel::Image.new(60, 40)
+    font.draw_text_box(short, x: 2, y: 2, width: 48, text: text, max_lines: 2)
+    font.draw(expected, 2, 2, "one two\nthree...")
+    expect(short.bytes).to eq(expected.bytes)
+  end
+
   it "joins combining marks and leaves out characters that have no shape" do
     glyphs = %w[か が e é a b].to_h { |character| [character.ord, described_class::Glyph.new(advance: 10, width: 0, height: 0)] }
     font = described_class::Font.new(glyphs, line_height: 10, ascent: 8)

@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Add `wrap: :break_word` to `draw_text_box` and `measure`, which breaks a word that is wider than the box, such as a URL, instead of drawing it past the edge.
+- Add `max_lines:` to `draw_text_box` and `measure`, which cuts longer text and ends it with an ellipsis, for example for the title on a card.
 - Draw the shape that a TrueType or OpenType font has for missing characters, usually an empty box. Such characters left a blank space, so Japanese text in a Latin font gave an empty image without a hint.
 - Draw letters with separate accents and voicing marks as one character, as in the names of some files on macOS. The mark in `が` stood beside the letter.
 - Leave out characters without a shape, such as variation selectors, the byte order mark, and soft hyphens, which left a gap or a hyphen in the text. A line can break at a zero-width space.
