@@ -397,6 +397,71 @@ RSpec.describe Glyphic do
     expect(font.draw_text_box(Tessel::Image.new(4, 4), x: 0, y: 0, width: 4, height: 4, text: "", valign: :middle).bytes).to eq("\0" * 64)
   end
 
+  describe "turned text" do
+    let(:font) { described_class.default }
+
+    # The rows of the image after a clockwise quarter turn.
+    def quarter_turn(image)
+      Array.new(image.width) { |x| Array.new(image.height) { |y| image[x, image.height - 1 - y] } }
+    end
+
+    def rows(image) = Array.new(image.height) { |y| Array.new(image.width) { |x| image[x, y] } }
+
+    it "copies every pixel in quarter turns" do
+      upright = font.render("Label\ngj", color: "#ff0000", outline: "#0000ff", padding: 1)
+      right, down, left = [90, 180, -90].map { |angle| font.render("Label\ngj", color: "#ff0000", outline: "#0000ff", padding: 1, angle: angle) }
+
+      expect(rows(right)).to eq(quarter_turn(upright))
+      expect(rows(down)).to eq(quarter_turn(right))
+      expect(rows(left)).to eq(quarter_turn(down))
+    end
+
+    it "turns around the given position" do
+      image = Tessel::Image.new(40, 60)
+      font.draw(image, 20, 30, "HHHH", angle: -90)
+      drawn = rows(image).flat_map.with_index { |row, y| row.each_index.reject { |x| row[x][3].zero? }.map { |x| [x, y] } }
+
+      expect(drawn.map(&:first).minmax).to eq([20, 26])
+      expect(drawn.map(&:last).minmax).to eq([7, 29])
+    end
+
+    it "keeps the whole text and its weight at other angles" do
+      weight = ->(image) { rows(image).flatten(1).sum { |pixel| pixel[3] } }
+      expected = weight.call(font.render("Label"))
+
+      [30, -45, 200.5].each do |angle|
+        expect(weight.call(font.render("Label", angle: angle, padding: 1))).to be_within(expected * 0.03).of(expected)
+      end
+    end
+
+    it "turns a text box with its alignment" do
+      options = { width: 60, text: "one two three four", align: :right, color: "#ffffff" }
+      upright = Tessel::Image.new(60, 40)
+      font.draw_text_box(upright, x: 0, y: 0, **options)
+      turned = Tessel::Image.new(40, 60)
+      font.draw_text_box(turned, x: 40, y: 0, angle: 90, **options)
+
+      expect(rows(turned)).to eq(quarter_turn(upright))
+    end
+
+    it "clips to the target and draws nothing outside it" do
+      image = Tessel::Image.new(8, 8)
+      font.draw(image, 4, 4, "clipped at every edge", angle: 200)
+      expect(rows(image).flatten(1).any? { |pixel| pixel[3].positive? }).to be(true)
+
+      blank = Tessel::Image.new(8, 8)
+      font.draw(blank, 100, 100, "outside", angle: 10)
+      expect(blank.bytes).to eq(Tessel::Image.new(8, 8).bytes)
+      expect(font.draw(blank, 0, 0, "", angle: 10)).to equal(blank)
+    end
+
+    it "rejects an angle that is not a finite number" do
+      ["90", nil, Float::NAN, Float::INFINITY].each do |angle|
+        expect { font.render("A", angle: angle) }.to raise_error(ArgumentError, "angle must be a finite number of degrees")
+      end
+    end
+  end
+
   it "does not insert blank lines when a run of spaces wraps" do
     expect(Glyphic::Layout.lines("AAA   BBB", Glyphic.default, width: 18, wrap: :word)).to eq(%w[AAA BBB])
     expect(Glyphic::Layout.lines("  AA\n\nB", Glyphic.default, width: 24, wrap: :word)).to eq(["  AA", "", "B"])

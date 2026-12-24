@@ -112,10 +112,7 @@ module Glyphic
     end
 
     def render(text, color: [255, 255, 255, 255], padding: 0, **options)
-      width, height = measure(text)
-      image = Tessel::Image.new(width + padding * 2, height + padding * 2)
-      draw(image, padding, padding, text, color: color, **options)
-      image
+      Renderer.render(self, text, color: color, padding: padding, **options)
     end
 
     private
@@ -790,12 +787,27 @@ module Glyphic
 
     def draw(font, target, x, y, text, color:, baseline: false, line_spacing: 1.0, **options)
       lines = Layout.lines(text, font).each_with_index.map { |line, index| [line, x, (font.line_height * line_spacing * index).round] }
-      draw_lines(font, target, lines, Integer(y), color: color, baseline: baseline, **options)
+      draw_lines(font, target, lines, Integer(y), pivot: [x, y], color: color, baseline: baseline, **options)
+    end
+
+    # The image has the size of the text, or of the box around it when it is turned.
+    def render(font, text, color:, padding:, angle: 0, **options)
+      width, height = font.measure(text)
+      cosine, sine = direction(angle)
+      columns = [0, width * cosine, -height * sine, width * cosine - height * sine].minmax
+      rows = [0, width * sine, height * cosine, width * sine + height * cosine].minmax
+      left, right = columns.first.floor, columns.last.ceil
+      top, bottom = rows.first.floor, rows.last.ceil
+      image = Tessel::Image.new(right - left + padding * 2, bottom - top + padding * 2)
+      font.draw(image, padding - left, padding - top, text, color: color, angle: angle, **options)
+      image
     end
 
     def draw_box(font, target, x:, y:, width:, text:, color:, align:, wrap:, line_spacing:, height: nil, valign: :top, **options)
       raise ArgumentError, "valign must be :top, :middle, or :bottom" unless %i[top middle bottom].include?(valign)
       raise ArgumentError, "valign: #{valign.inspect} needs the height: of the box" if valign != :top && height.nil?
+
+      pivot = [x, y]
 
       lines = Layout.lines(text, font, width: width, wrap: wrap).each_with_index.map do |line, index|
         line_width = Layout.width(line, font)
@@ -810,11 +822,12 @@ module Glyphic
         space = height - lines.last.last - font.line_height
         y += valign == :middle ? space / 2 : space
       end
-      draw_lines(font, target, lines, y, color: color, **options)
+      draw_lines(font, target, lines, y, pivot: pivot, color: color, **options)
     end
 
-    # Each line is its text, its x position, and its distance from `y`.
-    def draw_lines(font, target, lines, y, color:, baseline: false, outline: nil, outline_width: 1, **_options)
+    # Each line is its text, its x position, and its distance from `y`. The text turns around `pivot`.
+    def draw_lines(font, target, lines, y, pivot:, color:, baseline: false, outline: nil, outline_width: 1, angle: 0, **_options)
+      turn = [*direction(angle), *pivot.map { |coordinate| Integer(coordinate) }] unless (angle % 360).zero?
       glyphs = lines.flat_map do |line, x, line_y|
         cursor = Integer(x)
         top = Integer(y + line_y) + (baseline ? 0 : font.ascent)
@@ -828,21 +841,44 @@ module Glyphic
           [glyph, left, top - glyph.bearing_y]
         end
       end
-      draw_outline(target, glyphs, outline, outline_width) if outline
-      glyphs.each { |glyph, left, top| draw_glyph(target, glyph, left, top, color) }
+      if outline
+        raise ArgumentError, "outline_width must be a positive integer" unless outline_width.is_a?(Integer) && outline_width.positive?
+
+        draw_merged(target, glyphs, outline, outline_width, turn)
+      end
+      if turn
+        draw_merged(target, glyphs, color, 0, turn)
+      else
+        glyphs.each { |glyph, left, top| draw_glyph(target, glyph, left, top, color) }
+      end
       target
     end
     private_class_method :draw_lines
 
-    # Merges the outlines of all glyphs first, so that a translucent color has the same strength where they overlap.
-    def draw_outline(target, glyphs, color, radius)
-      raise ArgumentError, "outline_width must be a positive integer" unless radius.is_a?(Integer) && radius.positive?
+    # Returns the cosine and the sine, which are exact for quarter turns.
+    def direction(angle)
+      raise ArgumentError, "angle must be a finite number of degrees" unless angle.is_a?(Numeric) && angle.real? && angle.to_f.finite?
 
+      case angle % 360
+      when 0 then [1, 0]
+      when 90 then [0, 1]
+      when 180 then [-1, 0]
+      when 270 then [0, -1]
+      else [Math.cos(angle * Math::PI / 180), Math.sin(angle * Math::PI / 180)]
+      end
+    end
+    private_class_method :direction
+
+    # Merges the glyphs, grown by `radius`, first, so that a translucent color has the same strength where they overlap.
+    def draw_merged(target, glyphs, color, radius, turn)
       glyphs = glyphs.reject { |glyph, _, _| glyph.width.zero? || glyph.height.zero? }
-      left = [glyphs.map { |_, x, _| x }.min.to_i - radius, 0].max
-      top = [glyphs.map { |_, _, y| y }.min.to_i - radius, 0].max
-      right = [glyphs.map { |glyph, x, _| x + glyph.width }.max.to_i + radius, target.width].min
-      bottom = [glyphs.map { |glyph, _, y| y + glyph.height }.max.to_i + radius, target.height].min
+      return if glyphs.empty?
+
+      left = glyphs.map { |_, x, _| x }.min - radius
+      top = glyphs.map { |_, _, y| y }.min - radius
+      right = glyphs.map { |glyph, x, _| x + glyph.width }.max + radius
+      bottom = glyphs.map { |glyph, _, y| y + glyph.height }.max + radius
+      left, top, right, bottom = [left, 0].max, [top, 0].max, [right, target.width].min, [bottom, target.height].min unless turn
       width, height = right - left, bottom - top
       return unless width.positive? && height.positive?
 
@@ -861,9 +897,49 @@ module Glyphic
           mask.alpha[position, length] = merged.pack("C*")
         end
       end
-      draw_glyph(target, mask, left, top, color)
+      mask, left, top = turn_mask(mask, left, top, turn, target) if turn
+      draw_glyph(target, mask, left, top, color) if mask
     end
-    private_class_method :draw_outline
+    private_class_method :draw_merged
+
+    # Samples the mask between its four nearest pixels. A quarter turn meets their centers and copies them.
+    def turn_mask(mask, left, top, (cosine, sine, pivot_x, pivot_y), target)
+      left -= pivot_x
+      top -= pivot_y
+      corners = [left, left + mask.width].product([top, top + mask.height])
+      columns = corners.map { |x, y| x * cosine - y * sine + pivot_x }.minmax
+      rows = corners.map { |x, y| x * sine + y * cosine + pivot_y }.minmax
+      first_x, last_x = [columns[0].floor - 1, 0].max, [columns[1].ceil + 1, target.width].min
+      first_y, last_y = [rows[0].floor - 1, 0].max, [rows[1].ceil + 1, target.height].min
+      return unless first_x < last_x && first_y < last_y
+
+      # An empty border gives every sample four neighbors.
+      stride = mask.width + 2
+      blank = [0] * stride
+      source = blank + Array.new(mask.height) { |row| [0, *mask.alpha.byteslice(row * mask.width, mask.width).bytes, 0] }.flatten + blank
+      columns = 0..mask.width
+      rows = 0..mask.height
+      alpha = (first_y...last_y).flat_map do |y|
+        down = y + 0.5 - pivot_y
+        (first_x...last_x).map do |x|
+          right = x + 0.5 - pivot_x
+          source_x = right * cosine + down * sine - left + 0.5
+          source_y = down * cosine - right * sine - top + 0.5
+          column = source_x.floor
+          row = source_y.floor
+          next 0 unless columns.cover?(column) && rows.cover?(row)
+
+          position = row * stride + column
+          share_x = source_x - column
+          share_y = source_y - row
+          upper = source[position] * (1 - share_x) + source[position + 1] * share_x
+          lower = source[position + stride] * (1 - share_x) + source[position + stride + 1] * share_x
+          (upper * (1 - share_y) + lower * share_y).round
+        end
+      end
+      [Mask.new(last_x - first_x, last_y - first_y, alpha.pack("C*")), first_x, first_y]
+    end
+    private_class_method :turn_mask
 
     def draw_glyph(target, glyph, x, y, color)
       if target.is_a?(Tessel::Image)
@@ -929,10 +1005,7 @@ module Glyphic
     end
 
     def render(text, color: [255, 255, 255, 255], padding: 0, **options)
-      width, height = measure(text)
-      image = Tessel::Image.new(width + padding * 2, height + padding * 2)
-      draw(image, padding, padding, text, color: color, **options)
-      image
+      Renderer.render(self, text, color: color, padding: padding, **options)
     end
   end
 

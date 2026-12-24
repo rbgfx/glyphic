@@ -24,6 +24,7 @@ Glyphic loads BDF bitmap fonts and TrueType and OpenType outlines, measures UTF-
 - UTF-8 text measurement, wrapping, and text boxes.
 - Fallback chains for missing glyphs.
 - Outlined text for photos and game screens.
+- Text at any angle.
 - Direct rendering into Tessel images.
 - A built-in font for examples and tools.
 
@@ -156,6 +157,25 @@ photo.write("caption.png")
 <code>draw_text_box</code> and <code>render</code> accept the same options. The
 outline does not change the measured size of the text, so leave room for it at
 the edges, for example with <code>padding: 2</code> in <code>render</code>.
+
+### Turned text
+
+Pass <code>angle:</code> in degrees to turn the text clockwise around
+<code>x</code> and <code>y</code>. With <code>-90</code>, the text reads upward,
+as beside the vertical axis of a chart:
+
+~~~ruby
+chart = Tessel::Image.new(160, 120, fill: "#ffffff")
+font = Glyphic.default
+font.draw_text_box(chart, x: 4, y: 100, width: 90, text: "Requests", color: "#111827", align: :center, angle: -90)
+%w[Mon Tue Wed].each_with_index do |day, index|
+  font.draw(chart, 40 + index * 40, 100, day, color: "#111827", angle: 45)
+end
+chart.write("labels.png")
+~~~
+
+<code>render</code> returns an image that is large enough for the turned text.
+Quarter turns copy the pixels of the glyphs, and other angles blend them.
 
 ### Text in several languages
 
