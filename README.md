@@ -19,6 +19,7 @@ Glyphic loads BDF bitmap fonts and TrueType and OpenType outlines, measures UTF-
 
 - BDF bitmap font loading.
 - TrueType and OpenType (.ttf, .otf, .ttc) outline loading and rasterization.
+- Any weight or width of variable TrueType fonts.
 - Installed fonts by name on macOS and Linux.
 - Pair kerning from GPOS and kern tables.
 - UTF-8 text measurement, wrapping, and text boxes.
@@ -67,7 +68,7 @@ image.write("hello.png")
 
 Load an external font with <code>Glyphic.load(path)</code>. It reads BDF
 bitmap fonts, TrueType fonts, and OpenType fonts with CFF outlines, such as Noto
-Sans CJK and Hiragino. Variable fonts are drawn in their default style.
+Sans CJK and Hiragino.
 
 For a font collection (.ttc), choose a face with <code>index:</code>. The
 default is the first face.
@@ -87,6 +88,30 @@ A family name such as <code>"Menlo"</code> selects the regular style. Use the
 full name for another style, such as <code>"Menlo Bold"</code>. The search covers
 the system and user font folders of macOS and Linux. The first call reads the
 names of all installed fonts, which took about 0.2 seconds for 1,400 files.
+
+### Variable fonts
+
+Many current fonts, such as most of Google Fonts, hold all their weights in one
+file. Set a position on the axes of such a font with <code>axes:</code>:
+
+~~~ruby
+font = Glyphic.load("Inter[opsz,wght].ttf", size: 24, axes: { wght: 650 })
+~~~
+
+The common axes are <code>wght</code> (weight, where 400 is regular and 700 is
+bold), <code>wdth</code> (width in percent), and <code>opsz</code> (optical size).
+An error lists the axes and their limits when a font does not have the one that you
+asked for. Without <code>axes:</code>, <code>load</code> draws the default style of
+the file, which is not always the regular one.
+
+<code>system_font</code> accepts <code>axes:</code> too, and finds the named styles:
+
+~~~ruby
+font = Glyphic.system_font("Noto Sans JP Bold", size: 24, antialias: true)
+~~~
+
+Kerning and the line height stay those of the default style. Variable fonts with
+CFF2 outlines are not supported.
 
 ### Paragraphs
 

@@ -542,6 +542,58 @@ RSpec.describe Glyphic do
     end
   end
 
+  describe "variable fonts" do
+    def size_and_advance(font, character) = font.glyph(character).to_h.values_at(:bearing_x, :width, :height, :advance)
+
+    def variable_font(axes, **tables) = load_ttf(size: 16, axes: axes, fvar: fvar, gvar: gvar(["", wider, ""]), **tables)
+
+    it "draws and measures text at a position between the styles" do
+      expect(size_and_advance(variable_font(nil), "A")).to eq([0, 16, 16, 16])
+      expect(size_and_advance(variable_font({ wght: 600 }), "A")).to eq([0, 20, 16, 18])
+      expect(size_and_advance(variable_font({ "wght" => 800 }), "A")).to eq([0, 24, 16, 20])
+      expect(size_and_advance(variable_font({ wght: 800 }), "B")).to eq([0, 16, 16, 16])
+      expect(variable_font({ wght: 800 }).text_width("AB")).to eq(36)
+    end
+
+    it "bends an axis as the avar table says" do
+      avar = [1, 0, 0, 1, 4, -16_384, -16_384, 0, 0, 8192, 4096, 16_384, 16_384].pack("n5s>8")
+
+      expect(size_and_advance(variable_font({ wght: 600 }, avar: avar), "A")).to eq([0, 18, 16, 17])
+    end
+
+    it "applies shared points and a region around an intermediate style" do
+      # Only the advance width changes, by 512 units at 600 and by nothing at 800.
+      deltas = [1, 0, 5].pack("C3") + [0x40, 512, 0x80].pack("Cs>C")
+      medium = [0x8001, 14, deltas.bytesize - 3, 0xc000, 8192, 0, 16_384].pack("n7") + deltas
+
+      expect([400, 500, 600, 800].map { |weight| variable_font({ wght: weight }, gvar: gvar(["", medium, ""])).text_width("A") }).to eq([16, 20, 24, 16])
+    end
+
+    it "moves the components of a composite glyph" do
+      square = ttf_square
+      composite = [-1, 0, 0, 1024, 1024, 3, 1, 0, 0].pack("s>9")
+      moved = one_tuple([0].pack("C") + [0x40, 512, 0x83, 0x84].pack("Cs>C2"))
+      font = variable_font({ wght: 800 }, glyf: square + composite, loca: [0, 0, square.bytesize, square.bytesize + 18].pack("N4"), gvar: gvar(["", wider, moved]))
+
+      expect(size_and_advance(font, "B")).to eq([8, 24, 16, 16])
+    end
+
+    it "names the axes and their limits when a value does not fit" do
+      expect { variable_font({ wdth: 75 }) }.to raise_error(ArgumentError, /no axis wdth.*wght \(400\.0 to 800\.0\)/)
+      [300, 900, Float::NAN, "bold", nil].each { |weight| expect { variable_font({ wght: weight }) }.to raise_error(ArgumentError, /wght must be/) }
+      expect { variable_font(700) }.to raise_error(ArgumentError, /Hash/)
+      expect { load_ttf(axes: { wght: 700 }) }.to raise_error(ArgumentError, /not variable/)
+    end
+
+    it "rejects damaged variation data and CFF2 outlines" do
+      expect { variable_font({ wght: 800 }, gvar: gvar(["", wider.byteslice(0..-3), ""])).glyph("A") }.to raise_error(Glyphic::UnsupportedError)
+      expect { variable_font({ wght: 800 }, fvar: fvar.byteslice(0, 20)) }.to raise_error(Glyphic::UnsupportedError)
+      [nil, { wght: 800 }].each do |axes|
+        expect { variable_font(axes, glyf: nil, loca: nil, gvar: nil, CFF2: "\2\0") }.to raise_error(Glyphic::UnsupportedError, /CFF2/)
+      end
+    end
+  end
+
   describe ".system_font" do
     around do |example|
       home = ENV["HOME"]
@@ -557,15 +609,16 @@ RSpec.describe Glyphic do
     let(:fonts) { File.expand_path("~/.local/share/fonts/nested") }
 
     # Each face has an advance width of its own, which tells the faces apart.
-    def face(family, full_name, advance:, weight: 400, italic: false, platform: 3, base: 0)
-      names = [[1, family], [4, full_name]].map { |id, text| [id, platform == 1 ? text.b : text.encode("UTF-16BE").b] }
+    def face(family, full_name, advance:, weight: 400, italic: false, platform: 3, base: 0, styles: {}, **tables)
+      names = [[1, family], [4, full_name], *styles.keys.each_with_index.map { |style, index| [256 + index, style] }].map { |id, text| [id, platform == 1 ? text.b : text.encode("UTF-16BE").b] }
       offset = 0
       records = names.map do |id, text|
         [platform, platform == 1 ? 0 : 1, 0, id, text.bytesize, offset].pack("n6").tap { offset += text.bytesize }
       end
-      name = [0, 2, 30].pack("n3") + records.join + names.map(&:last).join
+      name = [0, names.length, 6 + names.length * 12].pack("n3") + records.join + names.map(&:last).join
       style = [0, 0, weight, 5].pack("n4") + "\0" * 54 + [italic ? 1 : 0].pack("n")
-      ttf(base: base, name: name, "OS/2": style, hmtx: [advance, 0].pack("n2") * 3)
+      tables = { fvar: fvar(styles.values), gvar: gvar(["", wider, ""]) } unless styles.empty?
+      ttf(base: base, name: name, "OS/2": style, hmtx: [advance, 0].pack("n2") * 3, **tables)
     end
 
     def advance(...) = Glyphic.system_font(...).text_width("A")
@@ -582,6 +635,13 @@ RSpec.describe Glyphic do
       expect(advance("Not Installed", "Spec Mono", size: 1024)).to eq(400)
       expect { Glyphic.system_font("Not Installed", "Missing") }.to raise_error(Glyphic::Error, /Not Installed, Missing/)
       expect { Glyphic.system_font }.to raise_error(ArgumentError, /name/)
+    end
+
+    it "loads the named styles of a variable font" do
+      File.binwrite("#{fonts}/v.ttf", face("Spec Var", "Spec Var Light", advance: 1000, styles: { "Light" => 400, "Regular" => 500, "Bold" => 800 }))
+
+      expect(["Spec Var Light", "Spec Var", "Spec Var Regular", "Spec Var Bold"].map { |name| advance(name, size: 1024) }).to eq([1000, 1064, 1064, 1256])
+      expect(advance("Spec Var", size: 1024, axes: { wght: 600 })).to eq(1128)
     end
 
     it "selects the face of a collection" do
@@ -624,11 +684,11 @@ RSpec.describe Glyphic do
   end
 
   # Glyphs 1 and 2 are 1024-unit squares mapped to "A" and "B", with a 1024-unit advance.
-  def load_ttf(size: 10, units_per_em: 1024, glyph: nil, cmap: nil, antialias: false, **tables)
+  def load_ttf(size: 10, units_per_em: 1024, glyph: nil, cmap: nil, antialias: false, axes: nil, **tables)
     Dir.mktmpdir do |directory|
       path = File.join(directory, "font.ttf")
       File.binwrite(path, ttf(units_per_em:, glyph:, cmap:, **tables))
-      return Glyphic.load(path, size:, antialias:)
+      return Glyphic.load(path, size:, antialias:, axes:)
     end
   end
 
@@ -643,6 +703,23 @@ RSpec.describe Glyphic do
   def glyph_pairs
     [1, 12, 5, 4, 1, 18, 1, 1, 1, 1, 2, 7, -512, 9].pack("n11s>3")
   end
+
+  # A weight axis from 400 to 800, and a named style for each given weight.
+  def fvar(styles = [])
+    styles = styles.each_with_index.map { |weight, index| [256 + index, 0, weight << 16].pack("n2N") }
+    [1, 0, 16, 2, 1, 20, styles.length, 8].pack("n8") + "wght" + [400 << 16, 400 << 16, 800 << 16, 0, 255].pack("N3n2") + styles.join
+  end
+
+  def gvar(glyphs)
+    offsets = glyphs.each_with_object([0]) { |glyph, result| result << result.last + glyph.bytesize }
+    [1, 0, 1, 0, 0, glyphs.length, 1, 20 + offsets.length * 4].pack("n4Nn2N") + offsets.pack("N*") + glyphs.join
+  end
+
+  # Variation data that applies fully at the maximum of the axis.
+  def one_tuple(deltas) = [1, 10, deltas.bytesize, 0xa000, 16_384].pack("n5") + deltas
+
+  # Moves the right edge of a square by 512 units and its advance width by 256. Two corners are left to interpolation.
+  def wider = one_tuple([3, 2, 1, 2, 2].pack("C5") + [0x42, 512, 0, 256, 0x82].pack("Cs>3C"))
 
   def load_otf(charstrings, subroutines: [], cff: nil)
     strings = charstrings.map { |codes| codes.flatten.pack("C*") }
@@ -676,8 +753,10 @@ RSpec.describe Glyphic do
     values.flat_map { |value| [28, *[value].pack("s>").bytes] }
   end
 
+  def ttf_square = [1, 0, 0, 1024, 1024].pack("s>5") + [3, 0].pack("n2") + [1, 1, 1, 1].pack("C4") + [0, 1024, 0, -1024, 0, 0, 1024, 0].pack("s>8")
+
   def ttf(units_per_em: 1024, glyph: nil, cmap: nil, base: 0, **tables)
-    glyph ||= [1, 0, 0, 1024, 1024].pack("s>5") + [3, 0].pack("n2") + [1, 1, 1, 1].pack("C4") + [0, 1024, 0, -1024, 0, 0, 1024, 0].pack("s>8")
+    glyph ||= ttf_square
     glyph += "\0".b if glyph.bytesize.odd?
     tables = {
       head: "\0".b * 18 + [units_per_em].pack("n") + "\0".b * 30 + [1, 0].pack("n2"),

@@ -11,18 +11,20 @@ module Glyphic
     FULL_NAME = [4, 6].freeze
     private_constant :DIRECTORIES, :FAMILY, :FULL_NAME
 
-    # `distance` is smaller for a style that is closer to the regular one.
-    Face = Struct.new(:path, :index, :families, :full_names, :distance)
+    # `distance` is smaller for a style that is closer to the regular one. `styles` maps the full name of each named style
+    # of a variable font to its position on the axes.
+    Face = Struct.new(:path, :index, :families, :full_names, :distance, :styles)
     private_constant :Face
 
     module_function
 
-    # Returns the path and the collection index of a face. A family name selects its regular style.
+    # Returns the path, the collection index, and the axes of a face. A family name selects its regular style.
     def find(name)
       name = name.to_s.downcase
       face = faces.find { |candidate| candidate.full_names.include?(name) } ||
+        faces.find { |candidate| candidate.styles.key?(name) } ||
         faces.select { |candidate| candidate.families.include?(name) }.min_by(&:distance)
-      [face.path, face.index] if face
+      [face.path, face.index, face.styles[name] || face.styles["#{name} regular"]] if face
     end
 
     def faces
@@ -53,15 +55,30 @@ module Glyphic
       tables = Array.new(count) { |table| read(io, offset + 12 + table * 16, 16).unpack("a4x4N2") }.to_h { |tag, *range| [tag, range] }
       raise UnsupportedError, "font has no name table" unless tables.key?("name")
 
-      names = read_names(read(io, *tables["name"]))
+      styles = tables.key?("fvar") ? read_styles(io, tables["fvar"].first) : []
+      names = read_names(read(io, *tables["name"]), FAMILY + FULL_NAME + styles.map(&:first))
       weight, width, style = tables.key?("OS/2") ? read(io, tables["OS/2"].first + 4, 60).unpack("n2x54n") : [400, 5, 0]
       # The first bit of the style marks an italic face, and 400 and 5 are the regular weight and width.
       distance = [style & 1, (weight - 400).abs, (width - 5).abs]
-      Face.new(path, index, names.values_at(*FAMILY).flatten, names.values_at(*FULL_NAME).flatten, distance)
+      families = names.values_at(*FAMILY).flatten
+      styles = styles.flat_map { |id, axes| families.product(names[id]).map { |full_name| [full_name.join(" "), axes] } }.to_h
+      Face.new(path, index, families, names.values_at(*FULL_NAME).flatten, distance, styles)
     end
     private_class_method :read_face
 
-    def read_names(data)
+    # Returns the name identifier and the axis values of each named style in an "fvar" table.
+    def read_styles(io, table)
+      offset, _, axis_count, axis_size, count, size = read(io, table + 4, 12).unpack("n6")
+      offset += table
+      tags = Array.new(axis_count) { |axis| read(io, offset + axis * axis_size, 4) }
+      Array.new(count) do |style|
+        id, *values = read(io, offset + axis_count * axis_size + style * size, 4 + axis_count * 4).unpack("nx2l>*")
+        [id, tags.zip(values.map { |value| (value / 65_536.0).round(4) }).to_h]
+      end
+    end
+    private_class_method :read_styles
+
+    def read_names(data, ids)
       names = Hash.new { |all, id| all[id] = [] }
       count, strings = data.unpack("x2n2")
       raise UnsupportedError, "invalid name table" unless strings && data.bytesize >= 6 + count * 12
@@ -69,7 +86,7 @@ module Glyphic
       count.times do |record|
         platform, id, length, offset = data.unpack("nx4n3", offset: 6 + record * 12)
         text = data.byteslice(strings + offset, length)
-        next unless text && (FAMILY + FULL_NAME).include?(id)
+        next unless text && ids.include?(id)
 
         # Platform 1 is the older Macintosh encoding, which matches UTF-8 for English names.
         text = platform == 1 ? text.force_encoding(Encoding::UTF_8).scrub : text.encode(Encoding::UTF_8, Encoding::UTF_16BE, invalid: :replace, undef: :replace)

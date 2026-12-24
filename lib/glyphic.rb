@@ -6,6 +6,7 @@ require_relative "glyphic/version"
 require_relative "glyphic/cff"
 require_relative "glyphic/gpos"
 require_relative "glyphic/system_fonts"
+require_relative "glyphic/variations"
 
 module Glyphic
   class Error < StandardError; end
@@ -242,7 +243,7 @@ module Glyphic
       VERTICAL_SAMPLES = 8
       private_constant :VERTICAL_SAMPLES
 
-      def initialize(reader, size, antialias: false)
+      def initialize(reader, size, antialias: false, axes: nil)
         @reader = reader
         @antialias = antialias
         @size = size.to_f
@@ -255,8 +256,12 @@ module Glyphic
         @units_per_em = reader.u16(@head, 18)
         raise UnsupportedError, "invalid TrueType units per em" if @units_per_em.zero?
 
+        @variations = Variations.new(reader, axes) if axes
+
         if reader.tables.key?("CFF ")
           @cff = CFF.new(reader, tolerance: 0.25 * @units_per_em / @size)
+        elsif reader.tables.key?("CFF2")
+          raise UnsupportedError, "variable fonts with CFF2 outlines are not supported"
         else
           @loca = reader.tables.fetch("loca")
           @glyf = reader.tables.fetch("glyf")
@@ -385,9 +390,11 @@ module Glyphic
           @reader.u16(@hmtx, (@metric_count - 1) * 4)
         end
         scale = @size / @units_per_em
-        points, end_points, x_min, y_min, x_max, y_max, _, placed_by = @cff ? cff_outline(index) : outline(index, [])
+        points, end_points, x_min, y_min, x_max, y_max, _, placement = @cff ? cff_outline(index) : outline(index, [])
+        placed_by, origin, growth = placement
+        advance += growth if @variations
         return Glyph.new(advance: (advance * scale).round, bearing_x: 0, bearing_y: 0, width: 0, height: 0, alpha: "".b) if points.empty?
-        unless @cff || (shift = bearing_shift(placed_by)).zero?
+        unless @cff || (shift = bearing_shift(placed_by) - origin).zero?
           points = points.map { |x, y| [x + shift, y] }
           x_min += shift
           x_max += shift
@@ -407,6 +414,15 @@ module Glyphic
         bearing ? bearing - @reader.i16(@glyf, glyph_offset(index) + 2) : 0
       end
 
+      # Returns the points of the selected style, and their placement: the glyph whose bearing places them, the movement of
+      # its origin, and the growth of the advance width.
+      def vary(index, points, end_points)
+        return [points, [index, 0, 0]] unless @variations
+
+        *moves, left, right, _, _ = @variations.deltas(index, points, end_points)
+        [points.zip(moves).map { |(x, y), (dx, dy)| [x + dx, y + dy] }, [index, left[0], right[0] - left[0]]]
+      end
+
       def cff_outline(index)
         points, end_points = @cff.outline(index)
         x_values = points.map(&:first)
@@ -419,7 +435,7 @@ module Glyphic
 
         offset = glyph_offset(index)
         finish = glyph_offset(index + 1)
-        return [[], [], 0, 0, 0, 0, [], index] if finish <= offset
+        return [[], [], 0, 0, 0, 0, [], vary(index, [], []).last] if finish <= offset
 
         glyph = @reader.slice(@glyf, offset, finish - offset)
         contours = @reader.i16(glyph, 0)
@@ -441,10 +457,11 @@ module Glyphic
         end
         xs = read_coordinates(glyph, flags, cursor, point_count, horizontal: true)
         ys = read_coordinates(glyph, flags, xs[1], point_count, horizontal: false)
-        raw_points = xs[0].zip(ys[0]).map { |x, y| [x, y] }
-        x_min, y_min, x_max, y_max = @reader.slice(glyph, 2, 8).unpack("s>4")
+        raw_points, placement = vary(index, xs[0].zip(ys[0]), end_points)
+        bounds = @reader.slice(glyph, 2, 8).unpack("s>4")
+        bounds = raw_points.transpose.map(&:minmax).transpose.flatten if @variations && point_count.positive?
         points, flattened_end_points = flatten_contours(raw_points, flags, end_points)
-        [points, flattened_end_points, x_min, y_min, x_max, y_max, raw_points, index]
+        [points, flattened_end_points, *bounds, raw_points, placement]
       end
 
       def glyph_offset(index)
@@ -455,32 +472,29 @@ module Glyphic
         end
       end
 
-      def composite_outline(index, glyph, stack)
-        flags = 0
+      def read_components(glyph)
+        components = []
         cursor = 10
+        loop do
+          flags, component_index = @reader.slice(glyph, cursor, 4).unpack("n2")
+          words = flags.anybits?(1)
+          arguments = @reader.slice(glyph, cursor + 4, words ? 4 : 2).unpack(words ? "s>2" : "c2")
+          cursor += words ? 8 : 6
+          components << [flags, component_index, arguments, component_transform(glyph, flags, cursor)]
+          cursor += transform_size(flags)
+          return components unless flags.anybits?(32)
+        end
+      end
+
+      def composite_outline(index, glyph, stack)
         points = []
         reference_points = []
         end_points = []
-        placed_by = index
-        loop do
-          flags = @reader.u16(glyph, cursor)
-          component_index = @reader.u16(glyph, cursor + 2)
-          cursor += 4
-          word_args = flags.anybits?(1)
-          arg1, arg2 = if word_args
-            values = @reader.slice(glyph, cursor, 4).unpack("s>2")
-            cursor += 4
-            values
-          else
-            values = @reader.slice(glyph, cursor, 2).unpack("c2")
-            cursor += 2
-            values
-          end
-          dx, dy = flags.anybits?(2) ? [arg1, arg2] : [0, 0]
-          a, b, c, d = component_transform(glyph, flags, cursor)
-          cursor += transform_size(flags)
+        components = read_components(glyph)
+        offsets, placement = vary(index, components.map { |flags, _, arguments| flags.anybits?(2) ? arguments : [0, 0] }, [])
+        components.zip(offsets) do |(flags, component_index, (arg1, arg2), (a, b, c, d)), (dx, dy)|
           component = outline(component_index, stack + [index])
-          placed_by = component[7] if flags.anybits?(512)
+          placement = [*component[7].first(2), placement.last] if flags.anybits?(512)
           component_points = component[0]
           transformed = component_points.map { |x, y| [x * a + y * c, x * b + y * d] }
           transformed_reference = component[6].map { |x, y| [x * a + y * c, x * b + y * d] }
@@ -500,11 +514,10 @@ module Glyphic
           points.concat(transformed)
           reference_points.concat(transformed_reference)
           end_points.concat(component[1].map { |endpoint| endpoint + point_offset })
-          break unless flags.anybits?(32)
         end
         x_values = points.map(&:first)
         y_values = points.map(&:last)
-        [points, end_points, x_values.min.to_i, y_values.min.to_i, x_values.max.to_i, y_values.max.to_i, reference_points, placed_by]
+        [points, end_points, x_values.min.to_i, y_values.min.to_i, x_values.max.to_i, y_values.max.to_i, reference_points, placement]
       end
 
       def flatten_contours(points, flags, end_points)
@@ -685,10 +698,10 @@ module Glyphic
       end
     end
 
-    def load(path, size: 16, antialias: false, index: 0)
+    def load(path, size: 16, antialias: false, index: 0, axes: nil)
       bytes = File.binread(path)
       directory = bytes.start_with?("ttcf") ? collection_directory(bytes, index) : 0
-      Font.new(Reader.new(bytes, directory), size, antialias: antialias)
+      Font.new(Reader.new(bytes, directory), size, antialias: antialias, axes: axes)
     rescue KeyError => error
       raise UnsupportedError, "TrueType font is missing required table: #{error.message}"
     end
@@ -1011,12 +1024,12 @@ module Glyphic
 
   module_function
 
-  def load(path, size: nil, antialias: false, index: 0, **_options)
+  def load(path, size: nil, antialias: false, index: 0, axes: nil, **_options)
     signature = File.binread(path, 9).to_s
     if signature.start_with?("STARTFONT")
       BDF.load(path)
     elsif signature.start_with?("\x00\x01\x00\x00", "true", "ttcf", "OTTO")
-      TrueType.load(path, size: size || 16, antialias: antialias, index: index)
+      TrueType.load(path, size: size || 16, antialias: antialias, index: index, axes: axes)
     else
       raise UnsupportedError, "unknown font format"
     end
@@ -1027,8 +1040,12 @@ module Glyphic
     raise ArgumentError, "at least one font name is required" if names.empty?
 
     names.each do |name|
-      path, index = SystemFonts.find(name)
-      return load(path, index: index, **options) if path
+      path, index, style = SystemFonts.find(name)
+      next unless path
+
+      axes = options[:axes]
+      axes = style.merge((axes || {}).transform_keys(&:to_s)) if style && (axes.nil? || axes.is_a?(Hash))
+      return load(path, index: index, **options, axes: axes)
     end
     raise Error, "none of these fonts is installed: #{names.join(", ")}"
   end

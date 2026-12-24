@@ -1,8 +1,8 @@
 module Glyphic
   VERSION: String
 
-  def self.load: (String path, ?size: Numeric?, ?antialias: bool, ?index: Integer, **untyped options) -> Font
-  def self.system_font: (*String names, ?size: Numeric?, ?antialias: bool, **untyped options) -> Font
+  def self.load: (String path, ?size: Numeric?, ?antialias: bool, ?index: Integer, ?axes: Hash[Symbol | String, Numeric]?, **untyped options) -> Font
+  def self.system_font: (*String names, ?size: Numeric?, ?antialias: bool, ?axes: Hash[Symbol | String, Numeric]?, **untyped options) -> Font
   def self.default: () -> Font
 
   class Glyph < Struct[untyped]

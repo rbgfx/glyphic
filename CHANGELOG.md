@@ -5,6 +5,9 @@
 - Add `wrap: :break_word` to `draw_text_box` and `measure`, which breaks a word that is wider than the box, such as a URL, instead of drawing it past the edge.
 - Add `height:` and `valign:` to `draw_text_box`, which place the text at the top, middle, or bottom of the box.
 - Add `angle:` to `draw`, `draw_text_box`, and `render`, which turns the text clockwise by any number of degrees, for example for the labels of a chart.
+- Draw any weight, width, or other style of a variable TrueType font with `axes: { wght: 700 }` in `Glyphic.load` and `Glyphic.system_font`. Only the default style could be drawn.
+- Find the named styles of variable fonts in `Glyphic.system_font`, such as `"Noto Sans JP Bold"`. A family name now selects the regular style. It selected the default style, which is Thin in the variable Noto Sans JP from Google Fonts, so text in such a font becomes heavier.
+- Say that CFF2 outlines are not supported. The error named a missing `loca` table.
 
 ## [0.2.0] - 2026-12-24
 
