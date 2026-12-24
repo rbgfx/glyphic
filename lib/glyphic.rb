@@ -283,9 +283,9 @@ module Glyphic
       def glyph(character)
         codepoint = character.to_s.codepoints.first
         index = @cmap[codepoint]
-        return super unless index
+        return super if index.nil? && character.to_s.match?(/\A[[:space:][:cntrl:]]/)
         @glyph_cache ||= {}
-        glyph = @glyph_cache.delete(codepoint) || build_glyph(index)
+        glyph = @glyph_cache.delete(codepoint) || build_glyph(index || 0)
         @glyph_cache[codepoint] = glyph
         @glyph_cache.shift if @glyph_cache.length > 2048
         glyph
@@ -721,8 +721,10 @@ module Glyphic
     IDEOGRAPHIC = '\p{Han}\p{Hiragana}\p{Katakana}\u3000-\u303F\u30FB\u30FC\uFF00-\uFF65'
     NO_LINE_START = '、。，．・：；？！）」』】〕〉》］｝ー々ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶゝゞヽヾ〜～…‥％”’｡｣､･ｰﾞﾟ\)\]\}!?,.:;%'
     NO_LINE_END = '（「『【〔〈《［｛“‘｢\(\[\{'
-    WORD_BREAK = /(?<=\s)|(?=\s)|(?:(?<=[#{IDEOGRAPHIC}])|(?=[#{IDEOGRAPHIC}]))(?<![#{NO_LINE_END}])(?![#{NO_LINE_START}])/
-    private_constant :IDEOGRAPHIC, :NO_LINE_START, :NO_LINE_END, :WORD_BREAK
+    WORD_BREAK = /(?<=[\s\u200B])|(?=\s)|(?:(?<=[#{IDEOGRAPHIC}])|(?=[#{IDEOGRAPHIC}]))(?<![#{NO_LINE_END}])(?![#{NO_LINE_START}])/
+    # Fonts have no shape for these characters, or a visible one that is not meant for the reader.
+    INVISIBLE = /[\u00AD\u200C-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF\u{E0100}-\u{E01EF}]/
+    private_constant :IDEOGRAPHIC, :NO_LINE_START, :NO_LINE_END, :WORD_BREAK, :INVISIBLE
 
     module_function
 
@@ -745,12 +747,13 @@ module Glyphic
     def lines(text, font, width: nil, wrap: nil, tab_width: 4)
       result = []
       text.to_s.split(/\r?\n/, -1).each do |raw|
-        expanded = raw.gsub("\t", " " * tab_width)
-        if width && %i[word break_word].include?(wrap&.to_sym)
+        words = width && %i[word break_word].include?(wrap&.to_sym)
+        expanded = visible(raw, font, words ? "" : "\u200B").gsub("\t", " " * tab_width)
+        if words
           current = +""
           current_width = 0
           continued = false
-          chunks = expanded.split(WORD_BREAK)
+          chunks = expanded.split(WORD_BREAK).map { |chunk| chunk.delete("\u200B") }.reject(&:empty?)
           chunks = chunks.flat_map { |chunk| break_characters(chunk, font, width) } if wrap.to_sym == :break_word
           chunks.each do |chunk|
             chunk_width = Layout.width(chunk, font)
@@ -774,6 +777,17 @@ module Glyphic
       end
       result
     end
+
+    # macOS writes some file names with separate accents and voicing marks.
+    def visible(text, font, unwanted)
+      return text if text.ascii_only? || text.encoding != Encoding::UTF_8
+
+      text.delete(unwanted).gsub(INVISIBLE, "").gsub(/\p{^M}\p{M}+/) do |cluster|
+        joined = cluster.unicode_normalize(:nfc)
+        joined.each_char.all? { |character| font.glyph?(character) } ? joined : cluster
+      end
+    end
+    private_class_method :visible
 
     def break_characters(text, font, width)
       result = []

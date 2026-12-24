@@ -217,6 +217,11 @@ font.draw_text_box(image, x: 20, y: 20, width: image.width - 40, text: "Ruby で
 image.write("caption.png")
 ~~~
 
+A character that no font in the chain has is drawn as the box that the first font
+has for missing characters. Ask <code>font.glyph?("한")</code> to find out before
+you draw. Glyphic does not draw color emoji or join the letters of Arabic and
+Indic scripts.
+
 ## Development
 
 ~~~sh

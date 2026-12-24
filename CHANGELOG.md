@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 - Add `wrap: :break_word` to `draw_text_box` and `measure`, which breaks a word that is wider than the box, such as a URL, instead of drawing it past the edge.
+- Draw the shape that a TrueType or OpenType font has for missing characters, usually an empty box. Such characters left a blank space, so Japanese text in a Latin font gave an empty image without a hint.
+- Draw letters with separate accents and voicing marks as one character, as in the names of some files on macOS. The mark in `が` stood beside the letter.
+- Leave out characters without a shape, such as variation selectors, the byte order mark, and soft hyphens, which left a gap or a hyphen in the text. A line can break at a zero-width space.
 - Add `height:` and `valign:` to `draw_text_box`, which place the text at the top, middle, or bottom of the box.
 - Add `angle:` to `draw`, `draw_text_box`, and `render`, which turns the text clockwise by any number of degrees, for example for the labels of a chart.
 - Draw any weight, width, or other style of a variable TrueType font with `axes: { wght: 700 }` in `Glyphic.load` and `Glyphic.system_font`. Only the default style could be drawn.

@@ -230,6 +230,15 @@ RSpec.describe Glyphic do
     expect(glyph.alpha.bytes.count(&:positive?)).to be > 0
   end
 
+  it "draws the shape that a TrueType font has for missing characters" do
+    square = ttf_square
+    font = load_ttf(size: 16, loca: Array.new(4) { |index| index * square.bytesize }.pack("N4"), glyf: square * 3)
+
+    expect(font.glyph("日").height).to be_positive
+    expect(font.glyph("日")).to equal(font.glyph("日"))
+    expect(["\u3000", "\u0007"].map { |character| font.glyph(character).height }).to eq([0, 0])
+  end
+
   it "applies TrueType kerning in layout measurements" do
     font = Glyphic::TrueType::Font.allocate
     font.instance_variable_set(:@cmap, { 65 => 1, 86 => 2 })
@@ -356,6 +365,19 @@ RSpec.describe Glyphic do
       expect(drawn.last).to eq(height - 1 - (font.line_height - 7))
     end
     expect(font.measure("", width: 42)).to eq([0, 0])
+  end
+
+  it "joins combining marks and leaves out characters that have no shape" do
+    glyphs = %w[か が e é a b].to_h { |character| [character.ord, described_class::Glyph.new(advance: 10, width: 0, height: 0)] }
+    font = described_class::Font.new(glyphs, line_height: 10, ascent: 8)
+    lines = ->(text, **options) { described_class::Layout.lines(text, font, **options) }
+
+    expect(lines.call("か\u3099e\u0301")).to eq(["がé"])
+    expect(lines.call("a\u0308")).to eq(["a\u0308"])
+    expect(lines.call("\uFEFFa\uFE0F\u200Bb\u{E0100}\u00AD")).to eq(["ab"])
+    expect(lines.call("aa\u200Bbb", width: 30, wrap: :word)).to eq(%w[aa bb])
+    expect(lines.call("a\u200B \u200B\u200Bb", width: 50, wrap: :word)).to eq(["a b"])
+    expect(lines.call("caf\xC3".b)).to eq(["caf\xC3".b])
   end
 
   it "breaks only the words that are wider than the box" do
