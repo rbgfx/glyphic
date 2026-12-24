@@ -381,6 +381,22 @@ RSpec.describe Glyphic do
     end
   end
 
+  it "aligns text vertically in a box" do
+    font = Glyphic.default
+    _, text_height = font.measure("AB\nCD", line_spacing: 1.5)
+    draw = lambda do |**options|
+      font.draw_text_box(Tessel::Image.new(40, 60), x: 2, y: 3, width: 30, text: "AB\nCD", line_spacing: 1.5, **options).bytes
+    end
+    at = ->(y) { font.draw(Tessel::Image.new(40, 60), 2, y, "AB\nCD", line_spacing: 1.5).bytes }
+
+    expect(draw.call(height: 50)).to eq(at.call(3))
+    expect(draw.call(height: 50, valign: :middle)).to eq(at.call(3 + (50 - text_height) / 2))
+    expect(draw.call(height: 50, valign: :bottom)).to eq(at.call(53 - text_height))
+    expect { draw.call(valign: :middle) }.to raise_error(ArgumentError, /needs the height/)
+    expect { draw.call(height: 50, valign: :center) }.to raise_error(ArgumentError, /:middle/)
+    expect(font.draw_text_box(Tessel::Image.new(4, 4), x: 0, y: 0, width: 4, height: 4, text: "", valign: :middle).bytes).to eq("\0" * 64)
+  end
+
   it "does not insert blank lines when a run of spaces wraps" do
     expect(Glyphic::Layout.lines("AAA   BBB", Glyphic.default, width: 18, wrap: :word)).to eq(%w[AAA BBB])
     expect(Glyphic::Layout.lines("  AA\n\nB", Glyphic.default, width: 24, wrap: :word)).to eq(["  AA", "", "B"])

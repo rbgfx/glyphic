@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Add `wrap: :break_word` to `draw_text_box` and `measure`, which breaks a word that is wider than the box, such as a URL, instead of drawing it past the edge.
+- Add `height:` and `valign:` to `draw_text_box`, which place the text at the top, middle, or bottom of the box.
 
 ## [0.2.0] - 2026-12-24
 

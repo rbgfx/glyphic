@@ -119,6 +119,18 @@ Glyphic.default.draw_text_box(log, x: 4, y: 4, width: 132, text: "See https://ex
 log.write("log.png")
 ~~~
 
+To place text in the middle or at the bottom of a box, pass the
+<code>height:</code> of the box and <code>valign:</code>, which is
+<code>:top</code> (the default), <code>:middle</code>, or <code>:bottom</code>:
+
+~~~ruby
+button = Tessel::Image.new(96, 32, fill: "#2563eb")
+Glyphic.default.draw_text_box(button, x: 0, y: 0, width: 96, height: 32, text: "SAVE", color: "#ffffff", align: :center, valign: :middle)
+button.write("button.png")
+~~~
+
+The height does not clip the text.
+
 ### Smooth edges
 
 Pass <code>antialias: true</code> to smooth the edges of outline glyphs when

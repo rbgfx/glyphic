@@ -793,7 +793,10 @@ module Glyphic
       draw_lines(font, target, lines, Integer(y), color: color, baseline: baseline, **options)
     end
 
-    def draw_box(font, target, x:, y:, width:, text:, color:, align:, wrap:, line_spacing:, **options)
+    def draw_box(font, target, x:, y:, width:, text:, color:, align:, wrap:, line_spacing:, height: nil, valign: :top, **options)
+      raise ArgumentError, "valign must be :top, :middle, or :bottom" unless %i[top middle bottom].include?(valign)
+      raise ArgumentError, "valign: #{valign.inspect} needs the height: of the box" if valign != :top && height.nil?
+
       lines = Layout.lines(text, font, width: width, wrap: wrap).each_with_index.map do |line, index|
         line_width = Layout.width(line, font)
         offset = case align
@@ -802,6 +805,10 @@ module Glyphic
         else 0
         end
         [line, x + offset, (font.line_height * line_spacing * index).round]
+      end
+      unless valign == :top || lines.empty?
+        space = height - lines.last.last - font.line_height
+        y += valign == :middle ? space / 2 : space
       end
       draw_lines(font, target, lines, y, color: color, **options)
     end
