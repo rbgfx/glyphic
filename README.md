@@ -105,10 +105,19 @@ card.write("card.png")
 
 Set <code>align:</code> to <code>:left</code> (the default),
 <code>:center</code>, or <code>:right</code>. Set <code>wrap:</code> to
-<code>:word</code> (the default), <code>:char</code>, or <code>nil</code> to break
-only at newlines. A word that is wider than the box stays whole with
+<code>:word</code> (the default), <code>:break_word</code>, <code>:char</code>, or
+<code>nil</code> to break only at newlines.
+
+A word that is wider than the box, such as a URL, stays whole with
 <code>:word</code> and extends past the edge. The first value that
-<code>measure</code> returns is then larger than <code>width:</code>.
+<code>measure</code> returns is then larger than <code>width:</code>. With
+<code>:break_word</code>, such a word continues on the next line:
+
+~~~ruby
+log = Tessel::Image.new(140, 48, fill: "#ffffff")
+Glyphic.default.draw_text_box(log, x: 4, y: 4, width: 132, text: "See https://example.com/a/long/path", color: "#111827", wrap: :break_word)
+log.write("log.png")
+~~~
 
 ### Smooth edges
 

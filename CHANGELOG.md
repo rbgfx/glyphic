@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Add `wrap: :break_word` to `draw_text_box` and `measure`, which breaks a word that is wider than the box, such as a URL, instead of drawing it past the edge.
+
 ## [0.2.0] - 2026-12-24
 
 Text in many fonts is slightly narrower because kerning is applied now, so lines can wrap at other places. Update image snapshots of text after you upgrade.

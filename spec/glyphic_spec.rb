@@ -358,6 +358,29 @@ RSpec.describe Glyphic do
     expect(font.measure("", width: 42)).to eq([0, 0])
   end
 
+  it "breaks only the words that are wider than the box" do
+    font = Glyphic.default
+    text = "SEE HTTP://EXAMPLE.COM NOW"
+    lines = ->(width, wrap) { Glyphic::Layout.lines(text, font, width: width * 6, wrap: wrap) }
+
+    expect(lines.call(8, :break_word)).to eq(["SEE", "HTTP://E", "XAMPLE.C", "OM NOW"])
+    expect(lines.call(18, :break_word)).to eq(lines.call(18, :word))
+    expect(lines.call(0, :break_word)).to eq(text.delete(" ").chars)
+    expect(font.measure(text, width: 48, wrap: :break_word)).to eq([48, 36])
+    expect(font.measure(text, width: 48).first).to be > 48
+  end
+
+  it "draws a broken word inside the box" do
+    text = "HTTP://EXAMPLE.COM"
+    [Glyphic.default, Glyphic::Chain.new(Glyphic.default)].each do |font|
+      image = Tessel::Image.new(120, 40)
+      font.draw_text_box(image, x: 0, y: 0, width: 50, text: text, wrap: :break_word)
+
+      expect((50...120).to_a.product((0...40).to_a).all? { |x, y| image[x, y].last.zero? }).to be(true)
+      expect(image.bytes).to eq(font.draw(Tessel::Image.new(120, 40), 0, 0, "HTTP://E\nXAMPLE.C\nOM").bytes)
+    end
+  end
+
   it "does not insert blank lines when a run of spaces wraps" do
     expect(Glyphic::Layout.lines("AAA   BBB", Glyphic.default, width: 18, wrap: :word)).to eq(%w[AAA BBB])
     expect(Glyphic::Layout.lines("  AA\n\nB", Glyphic.default, width: 24, wrap: :word)).to eq(["  AA", "", "B"])

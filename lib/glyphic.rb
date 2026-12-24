@@ -736,11 +736,13 @@ module Glyphic
       result = []
       text.to_s.split(/\r?\n/, -1).each do |raw|
         expanded = raw.gsub("\t", " " * tab_width)
-        if width && wrap&.to_sym == :word
+        if width && %i[word break_word].include?(wrap&.to_sym)
           current = +""
           current_width = 0
           continued = false
-          expanded.split(WORD_BREAK).each do |chunk|
+          chunks = expanded.split(WORD_BREAK)
+          chunks = chunks.flat_map { |chunk| break_characters(chunk, font, width) } if wrap.to_sym == :break_word
+          chunks.each do |chunk|
             chunk_width = Layout.width(chunk, font)
             if !current.empty? && current_width + chunk_width > width
               result << current.rstrip
@@ -755,26 +757,32 @@ module Glyphic
           end
           result << current unless continued && current.empty?
         elsif width && wrap
-          current = +""
-          current_width = 0
-          expanded.each_char do |character|
-            advance = Layout.width(character, font)
-            if !current.empty? && current_width + advance > width
-              result << current
-              current = +""
-              current_width = 0
-            end
-            current_width += font.kerning(current[-1], character) unless current.empty?
-            current_width += advance
-            current << character
-          end
-          result << current
+          result.concat(break_characters(expanded, font, width))
         else
           result << expanded
         end
       end
       result
     end
+
+    def break_characters(text, font, width)
+      result = []
+      current = +""
+      current_width = 0
+      text.each_char do |character|
+        advance = Layout.width(character, font)
+        if !current.empty? && current_width + advance > width
+          result << current
+          current = +""
+          current_width = 0
+        end
+        current_width += font.kerning(current[-1], character) unless current.empty?
+        current_width += advance
+        current << character
+      end
+      result << current
+    end
+    private_class_method :break_characters
   end
 
   module Renderer
