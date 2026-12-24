@@ -399,7 +399,11 @@ module Glyphic
           x_min += shift
           x_max += shift
         end
-        return antialiased_glyph(points, end_points, x_min, y_min, x_max, y_max, scale, (advance * scale).round) if @antialias
+        if @antialias || index.zero?
+          glyph = antialiased_glyph(points, end_points, x_min, y_min, x_max, y_max, scale, (advance * scale).round)
+          # The thin lines of the box for missing characters can lie between the centers of pixels.
+          return @antialias ? glyph : Glyph.new(**glyph.to_h, alpha: glyph.alpha.tr("^\0", "\xFF".b))
+        end
 
         width = [(x_max - x_min) * scale, 1].max.ceil
         height = [(y_max - y_min) * scale, 1].max.ceil

@@ -239,6 +239,14 @@ RSpec.describe Glyphic do
     expect(["\u3000", "\u0007"].map { |character| font.glyph(character).height }).to eq([0, 0])
   end
 
+  it "keeps the thin lines of the box for missing characters" do
+    # A line that is a third of a pixel high and lies between the centers of two rows.
+    line = [1, 0, 0, 1024, 20].pack("s>5") + [3, 0].pack("n2") + [1, 1, 1, 1].pack("C4") + [0, 1024, 0, -1024, 0, 0, 20, 0].pack("s>8")
+    font = load_ttf(size: 16, loca: Array.new(4) { |index| index * line.bytesize }.pack("N4"), glyf: line * 3)
+
+    expect(font.glyph("日").alpha.bytes.uniq).to eq([255])
+  end
+
   it "applies TrueType kerning in layout measurements" do
     font = Glyphic::TrueType::Font.allocate
     font.instance_variable_set(:@cmap, { 65 => 1, 86 => 2 })
