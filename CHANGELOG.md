@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Draw lowercase letters with the built-in font. It drew them as capitals, for example in the panels of Twiddle, the sketches of Gesso, and the PNG charts of Inkplot. The width of the text stays the same. Update snapshots with this font after you upgrade.
 - Add `wrap: :break_word` to `draw_text_box` and `measure`, which breaks a word that is wider than the box, such as a URL, instead of drawing it past the edge.
 - Add `max_lines:` to `draw_text_box` and `measure`, which cuts longer text and ends it with an ellipsis, for example for the title on a card.
 - Draw the shape that a TrueType or OpenType font has for missing characters, usually an empty box. Such characters left a blank space, so Japanese text in a Latin font gave an empty image without a hint.

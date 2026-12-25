@@ -328,9 +328,10 @@ RSpec.describe Glyphic do
   end
 
   it "has a distinct built-in glyph for every printable ASCII symbol" do
-    symbols = (" ".."~").grep_v(/[a-z]/)
+    symbols = [*" ".."~"]
 
     expect(symbols.map { |symbol| Glyphic.default.glyph?(symbol) }).to all(be(true))
+    expect(%w[g x].map { |letter| Glyphic.default.glyph(letter).height }).to eq([8, 7])
     expect(symbols.map { |symbol| Glyphic.default.glyph(symbol).alpha }.uniq.length).to eq(symbols.length)
   end
 
