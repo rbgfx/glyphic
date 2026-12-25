@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
 module Glyphic
-  # Moves the points of the TrueType outlines in a variable font, using its "fvar", "avar", and "gvar" tables.
+  # Reads the chosen style of a variable font from its "fvar" and "avar" tables, and moves the points of TrueType outlines
+  # with its "gvar" table.
   class Variations
     # Positions on an axis count in units of 1/16384, from -1 at the minimum over 0 at the default to 1 at the maximum.
     ONE = 16_384
@@ -23,7 +24,7 @@ module Glyphic
 
       @location = axes.map { |tag, *range| normalize(tag, values.fetch(tag, range[1]), *range) }
       remap(reader.tables["avar"]) if reader.tables.key?("avar")
-      raise UnsupportedError, "variable fonts with CFF2 outlines are not supported" unless reader.tables.key?("glyf")
+      return unless reader.tables.key?("glyf")
 
       @gvar = reader.tables.fetch("gvar")
       axis_count, shared_count, shared_offset, @glyph_count, flags, @data_offset = reader.slice(@gvar, 4, 16).unpack("n2Nn2N")
@@ -65,6 +66,23 @@ module Glyphic
         cursor += size
       end
       sums
+    end
+
+    # Returns how much of a tuple applies: all of it at its peak, and nothing outside its region.
+    def strength(peak, first = nil, last = nil)
+      raise UnsupportedError, "invalid font variations" unless peak.length == @location.length
+
+      @location.each_with_index.reduce(1) do |product, (position, axis)|
+        top = peak[axis]
+        next product if top.zero? || position == top
+
+        low = first ? first[axis] : [top, 0].min
+        high = last ? last[axis] : [top, 0].max
+        next product if low > top || top > high || (low.negative? && high.positive?)
+        return 0 if position <= low || position >= high
+
+        product * (position < top ? (position - low).fdiv(top - low) : (high - position).fdiv(high - top))
+      end
     end
 
     private
@@ -114,21 +132,6 @@ module Glyphic
 
       start, finish = @long_offsets ? @reader.slice(@gvar, 20 + glyph * 4, 8).unpack("N2") : @reader.slice(@gvar, 20 + glyph * 2, 4).unpack("n2").map { |value| value * 2 }
       @reader.slice(@gvar, @data_offset + start, finish - start)
-    end
-
-    # Returns how much of a tuple applies: all of it at its peak, and nothing outside its region.
-    def strength(peak, first = nil, last = nil)
-      @location.each_with_index.reduce(1) do |product, (position, axis)|
-        top = peak[axis]
-        next product if top.zero? || position == top
-
-        low = first ? first[axis] : [top, 0].min
-        high = last ? last[axis] : [top, 0].max
-        next product if low > top || top > high || (low.negative? && high.positive?)
-        return 0 if position <= low || position >= high
-
-        product * (position < top ? (position - low).fdiv(top - low) : (high - position).fdiv(high - top))
-      end
     end
 
     # Returns nil in place of the numbers when they cover all points.
@@ -189,6 +192,83 @@ module Glyphic
       return high_move if position >= high
 
       low_move + (high_move - low_move) * (position - low).fdiv(high - low)
+    end
+  end
+
+  # The changes of numbers in a variable font, which the CFF2 and HVAR tables share.
+  class VariationStore
+    # Without variations, the font keeps its default style.
+    def initialize(reader, data, offset, variations)
+      @reader = reader
+      @data = data
+      format, regions, count = reader.slice(data, offset, 8).unpack("nNn")
+      raise UnsupportedError, "invalid font variations" unless format == 1
+
+      @starts = reader.slice(data, offset + 8, count * 4).unpack("N*").map { |start| offset + start }
+      axis_count, region_count = reader.slice(data, offset + regions, 4).unpack("n2")
+      axes = reader.slice(data, offset + regions + 4, axis_count * region_count * 6).unpack("s>*").each_slice(3).to_a
+      @region_strengths = Array.new(region_count) do |region|
+        low, peak, high = axes[region * axis_count, axis_count].transpose
+        variations && peak ? variations.strength(peak, low, high) : 0
+      end
+      @strengths = {}
+    end
+
+    # Returns how much of each change in a list of numbers applies.
+    def strengths(list)
+      @strengths[list] ||= begin
+        start = start_of(list)
+        @reader.slice(@data, start + 6, @reader.u16(@data, start + 4) * 2).unpack("n*").map do |region|
+          @region_strengths[region] or raise UnsupportedError, "invalid font variations"
+        end
+      end
+    end
+
+    # Returns the change of one number.
+    def change(list, item)
+      start = start_of(list)
+      items, words, count = @reader.slice(@data, start, 6).unpack("n3")
+      # The first numbers of a row are twice as long as the others.
+      size = words.anybits?(0x8000) ? 2 : 1
+      words &= 0x7fff
+      raise UnsupportedError, "invalid font variations" unless item < items && words <= count
+
+      row = (count + words) * size
+      changes = @reader.slice(@data, start + 6 + count * 2 + item * row, row).unpack(size == 2 ? "l>#{words}s>*" : "s>#{words}c*")
+      changes.zip(strengths(list)).sum { |change, strength| change * strength }
+    end
+
+    private
+
+    def start_of(list)
+      start = @starts[list] if list.is_a?(Integer) && list >= 0
+      start or raise UnsupportedError, "invalid font variations"
+    end
+  end
+
+  # The change of the advance width of each glyph, from the "HVAR" table.
+  class AdvanceVariations
+    def initialize(reader, variations)
+      @reader = reader
+      @data = reader.tables.fetch("HVAR")
+      store, @map = reader.slice(@data, 4, 8).unpack("N2")
+      @store = VariationStore.new(reader, @data, store, variations)
+    end
+
+    def growth(glyph)
+      return @store.change(0, glyph) if @map.zero?
+
+      format, entry = @reader.slice(@data, @map, 2).unpack("C2")
+      count = format.zero? ? @reader.u16(@data, @map + 2) : @reader.u32(@data, @map + 2)
+      start = @map + (format.zero? ? 4 : 6)
+      return 0 if count.zero?
+
+      size = (entry >> 4 & 3) + 1
+      number = @reader.slice(@data, start + [glyph, count - 1].min * size, size).each_byte.inject { |sum, byte| sum << 8 | byte }
+      bits = (entry & 15) + 1
+      list, item = number >> bits, number & ((1 << bits) - 1)
+      # This pair marks a glyph that keeps its width.
+      list == 0xffff && item == 0xffff ? 0 : @store.change(list, item)
     end
   end
 end

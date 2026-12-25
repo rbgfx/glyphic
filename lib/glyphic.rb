@@ -260,10 +260,9 @@ module Glyphic
 
         @variations = Variations.new(reader, axes) if axes
 
-        if reader.tables.key?("CFF ")
-          @cff = CFF.new(reader, tolerance: 0.25 * @units_per_em / @size)
-        elsif reader.tables.key?("CFF2")
-          raise UnsupportedError, "variable fonts with CFF2 outlines are not supported"
+        if reader.tables.key?("CFF ") || reader.tables.key?("CFF2")
+          @cff = CFF.new(reader, tolerance: 0.25 * @units_per_em / @size, variations: @variations)
+          @advances = AdvanceVariations.new(reader, @variations) if @variations && reader.tables.key?("HVAR")
         else
           @loca = reader.tables.fetch("loca")
           @glyf = reader.tables.fetch("glyf")
@@ -433,7 +432,7 @@ module Glyphic
         points, end_points = @cff.outline(index)
         x_values = points.map(&:first)
         y_values = points.map(&:last)
-        [points, end_points, x_values.min, y_values.min, x_values.max, y_values.max]
+        [points, end_points, x_values.min, y_values.min, x_values.max, y_values.max, nil, [index, 0, @advances ? @advances.growth(index) : 0]]
       end
 
       def outline(index, stack)

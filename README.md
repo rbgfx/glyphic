@@ -19,7 +19,7 @@ Glyphic loads BDF bitmap fonts and TrueType and OpenType outlines, measures UTF-
 
 - BDF bitmap font loading.
 - TrueType and OpenType (.ttf, .otf, .ttc) outline loading and rasterization.
-- Any weight or width of variable TrueType fonts.
+- Any weight or width of variable fonts.
 - Installed fonts by name on macOS and Linux.
 - Pair kerning from GPOS and kern tables.
 - UTF-8 text measurement, wrapping, and text boxes.
@@ -67,8 +67,8 @@ image.write("hello.png")
 ~~~
 
 Load an external font with <code>Glyphic.load(path)</code>. It reads BDF
-bitmap fonts, TrueType fonts, and OpenType fonts with CFF outlines, such as Noto
-Sans CJK and Hiragino.
+bitmap fonts, TrueType fonts, and OpenType fonts with CFF or CFF2 outlines, such as
+Noto Sans CJK, Hiragino, and the variable Source Han Sans.
 
 For a font collection (.ttc), choose a face with <code>index:</code>. The
 default is the first face.
@@ -110,8 +110,7 @@ the file, which is not always the regular one.
 font = Glyphic.system_font("Noto Sans JP Bold", size: 24, antialias: true)
 ~~~
 
-Kerning and the line height stay those of the default style. Variable fonts with
-CFF2 outlines are not supported.
+Kerning and the line height stay those of the default style.
 
 ### Paragraphs
 

@@ -638,12 +638,27 @@ RSpec.describe Glyphic do
       expect { load_ttf(axes: { wght: 700 }) }.to raise_error(ArgumentError, /not variable/)
     end
 
-    it "rejects damaged variation data and CFF2 outlines" do
+    it "draws and measures CFF2 outlines at a position between the styles" do
+      expect(size_and_advance(cff2_font(nil), "A")).to eq([0, 16, 16, 16])
+      expect(size_and_advance(cff2_font({ wght: 600 }), "A")).to eq([0, 20, 16, 18])
+      expect(size_and_advance(cff2_font({ wght: 800 }), "A")).to eq([0, 24, 16, 20])
+      expect(size_and_advance(cff2_font({ wght: 800 }), "B")).to eq([0, 16, 16, 16])
+      expect(size_and_advance(cff2_font({ wght: 800 }, HVAR: nil), "A")).to eq([0, 24, 16, 16])
+      # A map can give several glyphs the same change.
+      expect(cff2_font({ wght: 800 }, HVAR: hvar([0, 0, 1, 1].pack("C2nC"))).text_width("AB")).to eq(40)
+    end
+
+    it "rejects damaged CFF2 outlines" do
+      [[cff_number(1), 16], [cff_number(0, 512, 9), 16], [cff_number(1), 15, cff_number(0, 512, 1), 16]].each do |charstring|
+        expect { cff2_font({ wght: 800 }, glyph: charstring).glyph("A") }.to raise_error(Glyphic::UnsupportedError, /invalid/)
+      end
+      expect { cff2_font({ wght: 800 }, CFF2: cff2_table([[], [], []]).byteslice(0, 40)) }.to raise_error(Glyphic::UnsupportedError, /invalid/)
+      expect { cff2_font({ wght: 800 }, HVAR: hvar.byteslice(0..-4)).glyph("A") }.to raise_error(Glyphic::UnsupportedError, /invalid/)
+    end
+
+    it "rejects damaged variation data" do
       expect { variable_font({ wght: 800 }, gvar: gvar(["", wider.byteslice(0..-3), ""])).glyph("A") }.to raise_error(Glyphic::UnsupportedError)
       expect { variable_font({ wght: 800 }, fvar: fvar.byteslice(0, 20)) }.to raise_error(Glyphic::UnsupportedError)
-      [nil, { wght: 800 }].each do |axes|
-        expect { variable_font(axes, glyf: nil, loca: nil, gvar: nil, CFF2: "\2\0") }.to raise_error(Glyphic::UnsupportedError, /CFF2/)
-      end
     end
   end
 
@@ -793,6 +808,35 @@ RSpec.describe Glyphic do
       cff_index([operators.flatten.pack("C*")]) + cff_index([]) * 2
     end
     head + top.call(head.bytesize + top.call(0).bytesize) + glyphs + private_dictionary + cff_index(subroutines)
+  end
+
+  # Glyph 1 is a square whose right edge moves by 512 units in the bold style, and glyph 2 always stays the same.
+  def cff2_font(axes, glyph: nil, **tables)
+    square = [cff_number(0, 0), 21, cff_number(1024), 6, cff_number(1024), 7, cff_number(-1024), 6]
+    glyph ||= [cff_number(0, 0), 21, cff_number(1024, 512, 1), 16, 6, cff_number(1024), 7, cff_number(-1024, -512, 1), 16, 6]
+    load_ttf(size: 16, axes: axes, fvar: fvar, glyf: nil, loca: nil, CFF2: cff2_table([[], glyph, square]), HVAR: hvar, **tables)
+  end
+
+  def cff2_table(charstrings)
+    strings = charstrings.map { |codes| codes.flatten.pack("C*") }
+    # The count of a CFF2 index has four bytes.
+    glyphs = "\0\0".b + cff_index(strings)
+    fonts = "\0\0".b + cff_index([[cff_number(0, 0), 18].flatten.pack("C*")])
+    store = variation_store([])
+    start = 5 + 18 + 4
+    top = [cff_number(start), 17, cff_number(start + glyphs.bytesize), 12, 36, cff_number(start + glyphs.bytesize + fonts.bytesize), 24].flatten.pack("C*")
+    [2, 0, 5, 18].pack("C3n") + top.ljust(18, "\0") + "\0\0\0\0".b + glyphs + fonts + [store.bytesize].pack("n") + store
+  end
+
+  # The advance width of glyph 1 grows by 256 units.
+  def hvar(map = nil)
+    store = variation_store([0, 256, 0])
+    [1, 0, 20, map ? 20 + store.bytesize : 0, 0, 0].pack("n2N4") + store + map.to_s
+  end
+
+  # One region that applies fully at the maximum of the axis.
+  def variation_store(changes)
+    [1, 12, 1, 22].pack("nNnN") + [1, 1, 0, 16_384, 16_384].pack("n5") + [changes.length, 1, 1, 0].pack("n4") + changes.pack("s>*")
   end
 
   def cff_index(items)
