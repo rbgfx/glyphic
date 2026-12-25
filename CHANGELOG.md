@@ -13,6 +13,7 @@
 - Draw any weight, width, or other style of a variable TrueType font with `axes: { wght: 700 }` in `Glyphic.load` and `Glyphic.system_font`. Only the default style could be drawn.
 - Find the named styles of variable fonts in `Glyphic.system_font`, such as `"Noto Sans JP Bold"`. A family name now selects the regular style. It selected the default style, which is Thin in the variable Noto Sans JP from Google Fonts, so text in such a font becomes heavier.
 - Say that CFF2 outlines are not supported. The error named a missing `loca` table.
+- Load without warnings when Ruby runs with `-w`, as `rake test` does.
 
 ## [0.2.0] - 2026-12-24
 

@@ -283,7 +283,7 @@ module Glyphic
       def glyph(character)
         codepoint = character.to_s.codepoints.first
         index = @cmap[codepoint]
-        return super if index.nil? && character.to_s.match?(/\A[[:space:][:cntrl:]]/)
+        return super if index.nil? && character.to_s.match?(/\A(?:[[:space:]]|[[:cntrl:]])/)
         @glyph_cache ||= {}
         glyph = @glyph_cache.delete(codepoint) || build_glyph(index || 0)
         @glyph_cache[codepoint] = glyph
@@ -722,10 +722,10 @@ module Glyphic
 
   module Layout
     # Chinese and Japanese text has no spaces, so a line can break beside any character that is not listed here.
-    IDEOGRAPHIC = '\p{Han}\p{Hiragana}\p{Katakana}\u3000-\u303F\u30FB\u30FC\uFF00-\uFF65'
+    IDEOGRAPHIC = '(?:\p{Han}|[\p{Hiragana}\p{Katakana}\u3000-\u303F\u30FB\u30FC\uFF00-\uFF65])'
     NO_LINE_START = '、。，．・：；？！）」』】〕〉》］｝ー々ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶゝゞヽヾ〜～…‥％”’｡｣､･ｰﾞﾟ\)\]\}!?,.:;%'
     NO_LINE_END = '（「『【〔〈《［｛“‘｢\(\[\{'
-    WORD_BREAK = /(?<=[\s\u200B])|(?=\s)|(?:(?<=[#{IDEOGRAPHIC}])|(?=[#{IDEOGRAPHIC}]))(?<![#{NO_LINE_END}])(?![#{NO_LINE_START}])/
+    WORD_BREAK = /(?<=[\s\u200B])|(?=\s)|(?:(?<=#{IDEOGRAPHIC})|(?=#{IDEOGRAPHIC}))(?<![#{NO_LINE_END}])(?![#{NO_LINE_START}])/
     # Fonts have no shape for these characters, or a visible one that is not meant for the reader.
     INVISIBLE = /[\u00AD\u200C-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF\u{E0100}-\u{E01EF}]/
     private_constant :IDEOGRAPHIC, :NO_LINE_START, :NO_LINE_END, :WORD_BREAK, :INVISIBLE
