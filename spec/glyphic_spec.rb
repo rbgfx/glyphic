@@ -7,6 +7,10 @@ RSpec.describe Glyphic do
     expect(Glyphic::VERSION).not_to be nil
   end
 
+  it "describes a font without its glyphs" do
+    expect(Glyphic.default.inspect).to eq("#<Glyphic::Font line_height=#{Glyphic.default.line_height}>")
+  end
+
   it "draws text on a Tessel image" do
     image = Tessel::Image.new(80, 20)
     Glyphic.default.draw(image, 2, 2, "A0", color: "#ffffff")

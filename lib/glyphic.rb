@@ -84,6 +84,9 @@ module Glyphic
 
     attr_reader :skipped_glyphs
 
+    # The default output would hold every glyph, or the whole font file.
+    def inspect = "#<#{self.class} line_height=#{line_height}>"
+
     def glyph?(character)
       @glyphs.key?(character.to_s.codepoints.first)
     end

@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Describe a font in one line at a prompt, without its glyphs or the bytes of its file.
+
 ## [0.3.0] - 2026-12-25
 
 - Draw lowercase letters with the built-in font. It drew them as capitals, for example in the panels of Twiddle, the sketches of Gesso, and the PNG charts of Inkplot. The width of the text stays the same. Update snapshots with this font after you upgrade.
