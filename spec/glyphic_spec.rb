@@ -882,4 +882,29 @@ RSpec.describe Glyphic do
     end
     directory + tables.values.join
   end
+
+  it "adds space between characters when it measures, wraps, and draws" do
+    [Glyphic.default, Glyphic::Chain.new(Glyphic.default)].each do |font|
+      wide = font.with_letter_spacing(3)
+      width = font.text_width("ABC")
+      expect([wide.text_width("ABC"), wide.text_width("A"), font.text_width("ABC")]).to eq([width + 6, font.text_width("A"), width])
+      expect(wide.with_letter_spacing(-1).text_width("ABC")).to eq(width - 2)
+      expect(wide.kerning("e", "\u0301")).to eq(0)
+
+      image = wide.render("ABC")
+      apart = Tessel::Image.new(image.width, image.height)
+      "ABC".each_char.with_index { |character, index| font.draw(apart, index * (font.text_width("A") + 3), 0, character) }
+      expect(image.bytes).to eq(apart.bytes)
+
+      %i[word break_word char].each do |wrap|
+        text = "AB CD EF ABCDEFG"
+        (30..90).each do |box|
+          lines = Glyphic::Layout.lines(text, wide, width: box, wrap: wrap)
+          fitting = lines.reject { |line| wrap == :word && !line.include?(" ") }
+          expect(fitting.map { |line| wide.text_width(line.rstrip) }.max.to_i).to be <= box
+        end
+      end
+    end
+    [nil, "2", Float::NAN].each { |pixels| expect { Glyphic.default.with_letter_spacing(pixels) }.to raise_error(ArgumentError, /letter spacing/) }
+  end
 end

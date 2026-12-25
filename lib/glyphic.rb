@@ -69,7 +69,29 @@ module Glyphic
     end
   end
 
+  # Measuring, wrapping, and drawing all place characters with `kerning`, so the space is added there.
+  module LetterSpacing
+    def kerning(left, right)
+      right.match?(/\A\p{M}/) ? super : super + @letter_spacing
+    end
+  end
+  private_constant :LetterSpacing
+
+  module Spaceable
+    # Returns a copy of the font with extra space between characters. A negative number moves them closer.
+    def with_letter_spacing(pixels)
+      raise ArgumentError, "letter spacing must be a finite number of pixels" unless pixels.is_a?(Numeric) && pixels.real? && pixels.to_f.finite?
+
+      font = dup.extend(LetterSpacing)
+      font.instance_variable_set(:@letter_spacing, pixels)
+      font
+    end
+  end
+  private_constant :Spaceable
+
   class Font
+    include Spaceable
+
     attr_reader :line_height, :ascent, :descent
 
     def initialize(glyphs, line_height:, ascent:, descent: 0, fallback: nil, skipped_glyphs: 0)
@@ -782,14 +804,14 @@ module Glyphic
           chunks = chunks.flat_map { |chunk| break_characters(chunk, font, width) } if wrap.to_sym == :break_word
           chunks.each do |chunk|
             chunk_width = Layout.width(chunk, font)
-            if !current.empty? && current_width + chunk_width > width
+            gap = current.empty? ? 0 : font.kerning(current[-1], chunk[0])
+            if !current.empty? && current_width + gap + chunk_width > width
               result << current.rstrip
               current = chunk.lstrip
               current_width = current.length == chunk.length ? chunk_width : Layout.width(current, font)
               continued = true
             elsif !(continued && current.empty? && chunk.strip.empty?)
-              current_width += font.kerning(current[-1], chunk[0]) unless current.empty?
-              current_width += chunk_width
+              current_width += gap + chunk_width
               current << chunk
             end
           end
@@ -828,13 +850,13 @@ module Glyphic
       current_width = 0
       text.each_char do |character|
         advance = Layout.width(character, font)
-        if !current.empty? && current_width + advance > width
+        gap = current.empty? ? 0 : font.kerning(current[-1], character)
+        if !current.empty? && current_width + gap + advance > width
           result << current
           current = +""
-          current_width = 0
+          current_width = gap = 0
         end
-        current_width += font.kerning(current[-1], character) unless current.empty?
-        current_width += advance
+        current_width += gap + advance
         current << character
       end
       result << current
@@ -1021,6 +1043,8 @@ module Glyphic
   end
 
   class Chain
+    include Spaceable
+
     def initialize(*fonts)
       raise ArgumentError, "at least one font is required" if fonts.empty?
 

@@ -191,6 +191,20 @@ photo.write("caption.png")
 outline does not change the measured size of the text, so leave room for it at
 the edges, for example with <code>padding: 2</code> in <code>render</code>.
 
+### Letter spacing
+
+<code>with_letter_spacing</code> returns a font with extra pixels between characters,
+as in headings and small capitals. Measuring, wrapping, and drawing all use the space:
+
+~~~ruby
+heading = Glyphic.default.with_letter_spacing(3)
+banner = Tessel::Image.new(heading.text_width("CHAPTER ONE") + 16, 32, fill: "#1f2937")
+heading.draw(banner, 8, 12, "CHAPTER ONE", color: "#f9fafb")
+banner.write("heading.png")
+~~~
+
+A negative number moves the characters closer.
+
 ### Turned text
 
 Pass <code>angle:</code> in degrees to turn the text clockwise around

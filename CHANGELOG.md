@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- Add `with_letter_spacing`, which returns a font with more or less space between characters.
+- Count the kerning between two words, or between two characters with `wrap: :break_word`, when a line is almost full. A line could be a fraction of a pixel wider than the box.
+
 ## [0.4.0] - 2026-12-25
 
 - Load variable OpenType fonts with CFF2 outlines, such as Source Han Sans and Source Serif, in any weight with `axes:`. They raised `UnsupportedError`.
