@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.0] - 2026-12-25
 
 - Draw lowercase letters with the built-in font. It drew them as capitals, for example in the panels of Twiddle, the sketches of Gesso, and the PNG charts of Inkplot. The width of the text stays the same. Update snapshots with this font after you upgrade.
 - Add `wrap: :break_word` to `draw_text_box` and `measure`, which breaks a word that is wider than the box, such as a URL, instead of drawing it past the edge.
