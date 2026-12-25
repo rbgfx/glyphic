@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.0] - 2026-12-25
 
 - Load variable OpenType fonts with CFF2 outlines, such as Source Han Sans and Source Serif, in any weight with `axes:`. They raised `UnsupportedError`.
 - Take the line height of BDF fonts that do not state their ascent and descent from their glyphs. All lines of a text were drawn on top of each other.
