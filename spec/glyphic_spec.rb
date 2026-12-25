@@ -43,6 +43,16 @@ RSpec.describe Glyphic do
     expect(font.glyph("A").width).to eq(3)
   end
 
+  it "measures the glyphs of BDF fonts without a height" do
+    glyph = ->(code, bounds) { "STARTCHAR #{code}\nENCODING #{code}\nDWIDTH 6 0\nBBX #{bounds}\nBITMAP\nE0\nE0\nE0\nENDCHAR\n" }
+    glyphs = glyph.call(65, "3 3 0 4") + glyph.call(66, "3 3 0 -2")
+    ["", "FONT_ASCENT 0\nFONT_DESCENT 0\n"].each do |height|
+      font = Glyphic::BDF.load("STARTFONT 2.1\n#{height}#{glyphs}ENDFONT\n")
+      expect([font.line_height, font.ascent, font.descent]).to eq([9, 7, 2])
+    end
+    expect(Glyphic::BDF.load("STARTFONT 2.1\nENDFONT\n").line_height).to eq(0)
+  end
+
   it "rejects incomplete BDF glyphs" do
     bdf = <<~BDF
       STARTFONT 2.1

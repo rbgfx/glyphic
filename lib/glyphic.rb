@@ -176,6 +176,11 @@ module Glyphic
         end
         index += 1
       end
+      if ascent + descent <= 0
+        # The bounding box of such fonts is often wrong too, so measure the glyphs.
+        ascent = glyphs.each_value.map(&:bearing_y).push(0).max
+        descent = glyphs.each_value.map { |glyph| glyph.height - glyph.bearing_y }.push(0).max
+      end
       Font.new(glyphs, line_height: ascent + descent, ascent: ascent, descent: descent, skipped_glyphs: skipped)
     end
 
