@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.0] - 2026-12-25
 
 - Add `with_letter_spacing`, which returns a font with more or less space between characters.
 - Count the kerning between two words, or between two characters with `wrap: :break_word`, when a line is almost full. A line could be a fraction of a pixel wider than the box.
