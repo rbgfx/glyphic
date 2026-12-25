@@ -58,12 +58,11 @@ module Glyphic
     def build_runs
       rows = []
       (0...height).each do |y|
-        x = 0
-        while x < width
-          x += 1 while x < width && alpha.getbyte(y * width + x).zero?
-          start = x
-          x += 1 while x < width && alpha.getbyte(y * width + x).positive?
-          rows << [start, x - 1, y] if x > start
+        row = alpha.byteslice(y * width, width)
+        stop = 0
+        while (start = row.index(/[^\0]/n, stop))
+          stop = row.index("\0", start) || width
+          rows << [start, stop - 1, y]
         end
       end
       rows.freeze
@@ -257,7 +256,7 @@ module Glyphic
         @maxp = reader.tables.fetch("maxp")
         @hmtx = reader.tables.fetch("hmtx")
         @units_per_em = reader.u16(@head, 18)
-        raise UnsupportedError, "invalid TrueType units per em" if @units_per_em.zero?
+        raise UnsupportedError, "invalid TrueType units per em" unless @units_per_em.between?(16, 16_384)
 
         @variations = Variations.new(reader, axes) if axes
 
@@ -657,16 +656,29 @@ module Glyphic
         top = (y_max * scale).ceil
         width = [(x_max * scale).ceil - left, 1].max
         height = [top - (y_min * scale).floor, 1].max
+        # Spans that cover a pixel in its full width are counted where they start and end, and added up at the end.
         coverage = Array.new(width * height, 0.0)
+        changes = Array.new(width * height + 1, 0)
         each_span(points, end_points, top / scale, height * VERTICAL_SAMPLES, scale * VERTICAL_SAMPLES) do |line, start, finish|
           start = (start * scale - left).clamp(0, width)
           finish = (finish * scale - left).clamp(0, width)
           row = line / VERTICAL_SAMPLES * width
-          (start.floor...finish.ceil).each do |column|
-            coverage[row + column] += [finish, column + 1].min - [start, column].max
+          first = start.floor
+          last = finish.floor
+          if first == last
+            coverage[row + first] += finish - start if finish > start
+            next
           end
+          coverage[row + first] += first + 1 - start
+          coverage[row + last] += finish - last if finish > last
+          changes[row + first + 1] += 1
+          changes[row + last] -= 1
         end
-        alpha = coverage.map { |value| (value * 255 / VERTICAL_SAMPLES).round.clamp(0, 255) }.pack("C*")
+        full = 0
+        alpha = coverage.each_with_index.map do |value, index|
+          full += changes[index]
+          ((value + full) * 255 / VERTICAL_SAMPLES).round.clamp(0, 255)
+        end.pack("C*")
         Glyph.new(advance: advance, bearing_x: left, bearing_y: top, width: width, height: height, alpha: alpha)
       end
 

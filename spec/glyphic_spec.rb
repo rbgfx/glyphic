@@ -550,7 +550,7 @@ RSpec.describe Glyphic do
 
   it "rejects invalid TrueType sizes and units per em" do
     [0, -3, Float::NAN, Float::INFINITY].each { |size| expect { load_ttf(size: size) }.to raise_error(ArgumentError, /size/) }
-    expect { load_ttf(units_per_em: 0) }.to raise_error(Glyphic::UnsupportedError, /units per em/)
+    [0, 15, 16_385].each { |units| expect { load_ttf(units_per_em: units) }.to raise_error(Glyphic::UnsupportedError, /units per em/) }
   end
 
   it "renders partial coverage for antialiased TrueType glyphs" do

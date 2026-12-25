@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Prepare large letters with `antialias: true` faster. At 200 pixels, it takes about 40% less time.
+- Reject TrueType fonts whose units per em are outside of the 16 to 16384 that the format allows. A damaged file could make a letter of hundreds of millions of pixels.
 - Describe a font in one line at a prompt, without its glyphs or the bytes of its file.
 
 ## [0.3.0] - 2026-12-25
