@@ -720,31 +720,28 @@ module Glyphic
 
       # Yields the horizontal spans inside the outline, using the nonzero winding rule, for each scanline center.
       def each_span(points, end_points, y_max, lines, lines_per_unit)
-        edges = Array.new(lines) { [] }
+        crossings = Array.new(lines) { [] }
         start = 0
         end_points.each do |finish|
           (start..finish).each do |index|
-            first = points[index]
-            second = points[index == finish ? start : index + 1]
-            low, high = [first[1], second[1]].minmax
-            next if low == high
+            x1, y1 = points[index]
+            x2, y2 = points[index == finish ? start : index + 1]
+            next if y1 == y2
 
-            top = ((y_max - high) * lines_per_unit - 0.5).floor.clamp(0, lines)
-            bottom = ((y_max - low) * lines_per_unit - 0.5).ceil.clamp(-1, lines - 1)
-            (top..bottom).each { |line| edges[line] << [first, second] }
+            direction = y2 > y1 ? 1 : -1
+            top = ((y_max - (y2 > y1 ? y2 : y1)) * lines_per_unit - 0.5).floor.clamp(0, lines)
+            bottom = ((y_max - (y2 > y1 ? y1 : y2)) * lines_per_unit - 0.5).ceil.clamp(-1, lines - 1)
+            top.upto(bottom) do |line|
+              y = y_max - (line + 0.5) / lines_per_unit
+              crossings[line] << [(x2 - x1) * (y - y1) / (y2 - y1) + x1, direction] if (y1 > y) != (y2 > y)
+            end
           end
           start = finish + 1
         end
-        edges.each_with_index do |candidates, line|
-          y = y_max - (line + 0.5) / lines_per_unit
-          crossings = candidates.filter_map do |first, second|
-            next unless (first[1] > y) != (second[1] > y)
-
-            [(second[0] - first[0]) * (y - first[1]) / (second[1] - first[1]) + first[0], second[1] > first[1] ? 1 : -1]
-          end
+        crossings.each_with_index do |line_crossings, line|
           winding = 0
           left = nil
-          crossings.sort_by(&:first).each do |x, direction|
+          line_crossings.sort_by(&:first).each do |x, direction|
             left = x if winding.zero?
             winding += direction
             yield line, left, x if winding.zero?
