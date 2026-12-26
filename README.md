@@ -91,6 +91,9 @@ font = Glyphic.system_font("Hiragino Sans", "Noto Sans CJK JP", size: 24, antial
 font.draw(image, 4, 4, "日本語", color: "#ffffff")
 ~~~
 
+<code>Glyphic.load("Hiragino Sans")</code> finds one such name too, and so does every
+option of another gem that passes its font to <code>Glyphic.load</code>.
+
 A family name such as <code>"Menlo"</code> selects the regular style. Use the
 full name for another style, such as <code>"Menlo Bold"</code>. The search covers
 the system and user font folders of macOS and Linux. The first call reads the

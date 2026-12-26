@@ -774,6 +774,8 @@ RSpec.describe Glyphic do
       expect(advance("Spec Sans", size: 1024)).to eq(300)
       expect(advance("spec sans bold", size: 1024)).to eq(100)
       expect(advance("Not Installed", "Spec Mono", size: 1024)).to eq(400)
+      expect { Glyphic.load("Not Installed") }.to raise_error(Glyphic::Error, /none of these fonts is installed: Not Installed/)
+      ["missing.ttf", "fonts/missing"].each { |path| expect { Glyphic.load(path) }.to raise_error(Errno::ENOENT) }
       expect { Glyphic.system_font("Not Installed", "Missing") }.to raise_error(Glyphic::Error, /Not Installed, Missing/)
       expect { Glyphic.system_font }.to raise_error(ArgumentError, /name/)
     end

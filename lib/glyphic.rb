@@ -1122,7 +1122,10 @@ module Glyphic
 
   module_function
 
+  # Loads a font file, or an installed font by its name.
   def load(path, size: nil, antialias: false, index: 0, axes: nil)
+    return system_font(path, size: size, antialias: antialias, axes: axes) unless path.to_s.match?(%r{[/\\]|\.\w+\z}) || File.exist?(path)
+
     signature = File.binread(path, 9).to_s
     if signature.start_with?("STARTFONT")
       BDF.load(path)

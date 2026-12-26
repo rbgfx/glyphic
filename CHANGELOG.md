@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Load an installed font by its name with `Glyphic.load("Hiragino Sans")`, so that programs with an option for a font file accept names as well.
 - Draw accented letters such as `é`, `ü`, and `ł` with `Glyphic.default`, and common signs such as `’`, `“`, `–`, `°`, `×`, `€`, and `→`. They appeared as `?`.
 - Break lines after a hyphen, a dash, or a slash between two letters. A word such as `well-known` moved to the next line as a whole, or left the box.
 - End shortened text with `…` instead of `...` with `Glyphic.default` too, as with other fonts.
