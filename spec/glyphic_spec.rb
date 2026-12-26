@@ -435,6 +435,12 @@ RSpec.describe Glyphic do
     expect(font.measure(text, width: 48, max_lines: 2)).to eq([48, 18])
     expect { font.measure(text, width: 48, max_lines: 0) }.to raise_error(ArgumentError, /max_lines/)
 
+    title = "aa bb cc dd ee\nff"
+    expect(described_class::Layout.lines(title, font, width: 66, wrap: :word)).to eq(["aa bb cc dd", "ee", "ff"])
+    expect(described_class::Layout.lines(title, font, width: 66, wrap: :word, balance: true)).to eq(["aa bb cc", "dd ee", "ff"])
+    expect(described_class::Layout.lines(title, font, width: 66, wrap: :word, balance: true, max_lines: 2)).to eq(["aa bb cc dd", "ee..."])
+    expect(font.measure(title, width: 66, balance: true)).to eq([48, 27])
+
     short = Tessel::Image.new(60, 40)
     expected = Tessel::Image.new(60, 40)
     font.draw_text_box(short, x: 2, y: 2, width: 48, text: text, max_lines: 2)

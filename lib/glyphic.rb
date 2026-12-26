@@ -119,8 +119,8 @@ module Glyphic
       @glyphs[character.to_s.codepoints.first] || @fallback || @glyphs[63] || blank_glyph
     end
 
-    def measure(text, width: nil, wrap: :word, line_spacing: 1.0, max_lines: nil)
-      Layout.size(text, self, width: width, wrap: wrap, line_spacing: line_spacing, max_lines: max_lines)
+    def measure(text, width: nil, wrap: :word, line_spacing: 1.0, max_lines: nil, balance: false)
+      Layout.size(text, self, width: width, wrap: wrap, line_spacing: line_spacing, max_lines: max_lines, balance: balance)
     end
 
     def text_width(text)
@@ -781,8 +781,8 @@ module Glyphic
 
     module_function
 
-    def size(text, font, width:, wrap:, line_spacing:, max_lines: nil)
-      lines = lines(text, font, width: width, wrap: wrap, max_lines: max_lines)
+    def size(text, font, width:, wrap:, line_spacing:, max_lines: nil, balance: false)
+      lines = lines(text, font, width: width, wrap: wrap, max_lines: max_lines, balance: balance)
       return [0, 0] if lines.empty?
 
       [lines.map { |line| width(line, font) }.max.ceil, (font.line_height * line_spacing * (lines.length - 1)).round + font.line_height]
@@ -797,41 +797,57 @@ module Glyphic
       end
     end
 
-    def lines(text, font, width: nil, wrap: nil, tab_width: 4, max_lines: nil)
+    def lines(text, font, width: nil, wrap: nil, tab_width: 4, max_lines: nil, balance: false)
       raise ArgumentError, "max_lines must be a positive integer" unless max_lines.nil? || (max_lines.is_a?(Integer) && max_lines.positive?)
 
-      result = []
-      text.to_s.split(/\r?\n/, -1).each do |raw|
-        words = width && %i[word break_word].include?(wrap&.to_sym)
+      words = width && %i[word break_word].include?(wrap&.to_sym)
+      paragraphs = text.to_s.split(/\r?\n/, -1).map do |raw|
         expanded = visible(raw, font, words ? "" : "\u200B").gsub("\t", " " * tab_width)
-        if words
-          current = +""
-          current_width = 0
-          continued = false
-          chunks = expanded.split(WORD_BREAK).map { |chunk| chunk.delete("\u200B") }.reject(&:empty?)
-          chunks = chunks.flat_map { |chunk| break_characters(chunk, font, width) } if wrap.to_sym == :break_word
-          chunks.each do |chunk|
-            chunk_width = Layout.width(chunk, font)
-            gap = current.empty? ? 0 : font.kerning(current[-1], chunk[0])
-            if !current.empty? && current_width + gap + chunk_width > width
-              result << current.rstrip
-              current = chunk.lstrip
-              current_width = current.length == chunk.length ? chunk_width : Layout.width(current, font)
-              continued = true
-            elsif !(continued && current.empty? && chunk.strip.empty?)
-              current_width += gap + chunk_width
-              current << chunk
-            end
-          end
-          result << current unless continued && current.empty?
-        elsif width && wrap
-          result.concat(break_characters(expanded, font, width))
-        else
-          result << expanded
-        end
+        next [expanded] unless width && wrap
+        next break_characters(expanded, font, width) unless words
+
+        chunks = expanded.split(WORD_BREAK).map { |chunk| chunk.delete("\u200B") }.reject(&:empty?)
+        chunks = chunks.flat_map { |chunk| break_characters(chunk, font, width) } if wrap.to_sym == :break_word
+        balance ? [chunks, wrap_chunks(chunks, font, width)] : wrap_chunks(chunks, font, width)
       end
+      if words && balance
+        fits = max_lines.nil? || paragraphs.sum { |_, wrapped| wrapped.length } <= max_lines
+        paragraphs.map! { |chunks, wrapped| fits ? balance_chunks(chunks, wrapped, font, width) : wrapped }
+      end
+      result = paragraphs.flatten
       max_lines && result.length > max_lines ? [*result.first(max_lines - 1), shorten(result[max_lines - 1], font, width)] : result
     end
+
+    def wrap_chunks(chunks, font, width)
+      result = []
+      current = +""
+      current_width = 0
+      continued = false
+      chunks.each do |chunk|
+        chunk_width = Layout.width(chunk, font)
+        gap = current.empty? ? 0 : font.kerning(current[-1], chunk[0])
+        if !current.empty? && current_width + gap + chunk_width > width
+          result << current.rstrip
+          current = chunk.lstrip
+          current_width = current.length == chunk.length ? chunk_width : Layout.width(current, font)
+          continued = true
+        elsif !(continued && current.empty? && chunk.strip.empty?)
+          current_width += gap + chunk_width
+          current << chunk
+        end
+      end
+      continued && current.empty? ? result : result << current
+    end
+    private_class_method :wrap_chunks
+
+    # The narrowest width that needs no more lines makes them about equally long.
+    def balance_chunks(chunks, wrapped, font, width)
+      return wrapped if wrapped.length < 2
+
+      narrowest = (1..width.ceil).bsearch { |limit| wrap_chunks(chunks, font, limit).length <= wrapped.length }
+      narrowest && narrowest < width ? wrap_chunks(chunks, font, narrowest) : wrapped
+    end
+    private_class_method :balance_chunks
 
     # macOS writes some file names with separate accents and voicing marks.
     def visible(text, font, unwanted)
@@ -899,13 +915,13 @@ module Glyphic
       draw_lines(font, image, lines, y, pivot: [x, y], color: color, angle: angle, **options)
     end
 
-    def draw_box(font, target, x:, y:, width:, text:, color:, align:, wrap:, line_spacing:, height: nil, valign: :top, max_lines: nil, **options)
+    def draw_box(font, target, x:, y:, width:, text:, color:, align:, wrap:, line_spacing:, height: nil, valign: :top, max_lines: nil, balance: false, **options)
       raise ArgumentError, "valign must be :top, :middle, or :bottom" unless %i[top middle bottom].include?(valign)
       raise ArgumentError, "valign: #{valign.inspect} needs the height: of the box" if valign != :top && height.nil?
 
       pivot = [x, y]
 
-      lines = Layout.lines(text, font, width: width, wrap: wrap, max_lines: max_lines).each_with_index.map do |line, index|
+      lines = Layout.lines(text, font, width: width, wrap: wrap, max_lines: max_lines, balance: balance).each_with_index.map do |line, index|
         [line, x + indent(align, width - Layout.width(line, font)), (font.line_height * line_spacing * index).round]
       end
       unless valign == :top || lines.empty?
@@ -1107,8 +1123,8 @@ module Glyphic
       Renderer.draw(self, target, x, y, text, color: color, **options)
     end
 
-    def measure(text, width: nil, wrap: :word, line_spacing: 1.0, max_lines: nil)
-      Layout.size(text, self, width: width, wrap: wrap, line_spacing: line_spacing, max_lines: max_lines)
+    def measure(text, width: nil, wrap: :word, line_spacing: 1.0, max_lines: nil, balance: false)
+      Layout.size(text, self, width: width, wrap: wrap, line_spacing: line_spacing, max_lines: max_lines, balance: balance)
     end
 
     def text_width(text)

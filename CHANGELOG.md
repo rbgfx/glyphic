@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Make the lines of a title about equally long with `balance: true` in `draw_text_box` and `measure`.
 - Keep strokes that are thinner than a pixel without `antialias: true`. Small commas looked like periods, an `e` like a `c`, and lines of small Chinese and Japanese characters were missing. Some characters such as `_`, `+`, and `=` did not appear at all in sizes up to 10 pixels.
 - Prepare letters of outline fonts in about 20% less time. The images are the same.
 

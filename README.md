@@ -163,6 +163,18 @@ Glyphic.default.draw_text_box(cover, x: 4, y: 4, width: 132, text: "How we cut t
 cover.write("cover.png")
 ~~~
 
+Pass <code>balance: true</code> to make the lines about equally long, so that a title does
+not end with one short word on its own line. The number of lines stays the same:
+
+~~~ruby
+title = Tessel::Image.new(140, 40, fill: "#ffffff")
+Glyphic.default.draw_text_box(title, x: 4, y: 4, width: 132, text: "Drawing charts and maps in Ruby", color: "#111827", align: :center, balance: true)
+title.write("title.png")
+~~~
+
+It works with <code>wrap: :word</code> and <code>:break_word</code>, and has no effect on text
+that <code>max_lines:</code> cuts.
+
 To place text in the middle or at the bottom of a box, pass the
 <code>height:</code> of the box and <code>valign:</code>, which is
 <code>:top</code> (the default), <code>:middle</code>, or <code>:bottom</code>:
