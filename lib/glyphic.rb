@@ -670,11 +670,11 @@ module Glyphic
         alpha = "\0".b * (width * height)
         columns = (0...width).map { |column| x_min + (column + 0.5) / scale }
         each_span(points, end_points, y_max, height, scale) do |row, left, right|
-          first = columns.bsearch_index { |x| x >= left }
-          next unless first
-
+          first = columns.bsearch_index { |x| x >= left } || width
           count = (columns.bsearch_index { |x| x >= right } || width) - first
-          alpha[row * width + first, count] = "\xFF".b * count if count.positive?
+          # A stroke between the centers of two pixels still gets the nearer one, or thin parts of letters disappear.
+          first, count = (((left + right) / 2 - x_min) * scale).floor.clamp(0, width - 1), 1 unless count.positive?
+          alpha[row * width + first, count] = "\xFF".b * count
         end
         alpha
       end

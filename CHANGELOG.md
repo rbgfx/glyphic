@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Keep strokes that are thinner than a pixel without `antialias: true`. Small commas looked like periods, and parentheses had gaps.
+
 ## [0.7.0] - 2026-12-26
 
 - Load an installed font by its name with `Glyphic.load("Hiragino Sans")`, so that programs with an option for a font file accept names as well.

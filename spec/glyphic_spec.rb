@@ -843,6 +843,14 @@ RSpec.describe Glyphic do
   end
 
   # Moves glyph 2 by -512 units after glyph 1. Each record also holds a horizontal placement and a second value.
+  it "keeps strokes that are thinner than a pixel" do
+    points = [[0, 512], [128, 512], [128, 256], [60, 256], [60, 0], [40, 0], [40, 256], [0, 256]]
+    steps = points.transpose.map { |values| values.each_with_index.map { |value, index| index.zero? ? value : value - values[index - 1] } }
+    comma = [1, 0, 0, 128, 512].pack("s>5") + [7, 0].pack("n2") + [1].pack("C") * 8 + steps.flatten.pack("s>*")
+    glyph = load_ttf(size: 16, glyph: comma).glyph("A")
+    expect(glyph.alpha.bytes.each_slice(glyph.width).to_a).to eq([[255, 255]] * 4 + [[255, 0]] * 4)
+  end
+
   def glyph_pairs
     [1, 12, 5, 4, 1, 18, 1, 1, 1, 1, 2, 7, -512, 9].pack("n11s>3")
   end
