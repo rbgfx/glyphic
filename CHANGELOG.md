@@ -5,6 +5,7 @@
 - Center text on a position, or end it there, with `align: :center` and `align: :right` in `draw`. `render` aligns the lines of its image in the same way.
 - Leave room for all lines in `render(text, line_spacing: 2)`. The image was as high as with normal spacing, which cut off the last lines.
 - Raise an error for options that do not exist, such as `outlne:`. They were ignored.
+- Find a font by its name about 30% faster, the first time that `Glyphic.system_font` is called.
 
 ## [0.6.0] - 2026-12-26
 

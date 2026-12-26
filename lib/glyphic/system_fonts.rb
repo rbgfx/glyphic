@@ -52,7 +52,7 @@ module Glyphic
 
     def read_face(io, offset, path, index)
       count = read(io, offset + 4, 2).unpack1("n")
-      tables = Array.new(count) { |table| read(io, offset + 12 + table * 16, 16).unpack("a4x4N2") }.to_h { |tag, *range| [tag, range] }
+      tables = read(io, offset + 12, count * 16).unpack("a4x4N2" * count).each_slice(3).to_h { |tag, *range| [tag, range] }
       raise UnsupportedError, "font has no name table" unless tables.key?("name")
 
       styles = tables.key?("fvar") ? read_styles(io, tables["fvar"].first) : []
@@ -83,10 +83,11 @@ module Glyphic
       count, strings = data.unpack("x2n2")
       raise UnsupportedError, "invalid name table" unless strings && data.bytesize >= 6 + count * 12
 
-      count.times do |record|
-        platform, id, length, offset = data.unpack("nx4n3", offset: 6 + record * 12)
+      data.unpack("nx4n3" * count, offset: 6).each_slice(4) do |platform, id, length, offset|
+        next unless ids.include?(id)
+
         text = data.byteslice(strings + offset, length)
-        next unless text && ids.include?(id)
+        next unless text
 
         # Platform 1 is the older Macintosh encoding, which matches UTF-8 for English names.
         text = platform == 1 ? text.force_encoding(Encoding::UTF_8).scrub : text.encode(Encoding::UTF_8, Encoding::UTF_16BE, invalid: :replace, undef: :replace)
