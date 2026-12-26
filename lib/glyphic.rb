@@ -908,13 +908,13 @@ module Glyphic
     end
 
     # Each line is its text, its x position, and its distance from `y`. The text turns around `pivot`.
-    def draw_lines(font, target, lines, y, pivot:, color:, baseline: false, outline: nil, outline_width: 1, angle: 0, **_options)
+    def draw_lines(font, target, lines, y, pivot:, color:, baseline: false, outline: nil, outline_width: 1, underline: false, angle: 0, **_options)
       turn = [*direction(angle), *pivot.map { |coordinate| Integer(coordinate) }] unless (angle % 360).zero?
       glyphs = lines.flat_map do |line, x, line_y|
         cursor = Integer(x)
         top = Integer(y + line_y) + (baseline ? 0 : font.ascent)
         previous = nil
-        line.each_char.map do |character|
+        placed = line.each_char.map do |character|
           glyph = font.glyph(character)
           cursor += font.kerning(previous, character) if previous
           left = (cursor + glyph.bearing_x).round
@@ -922,6 +922,7 @@ module Glyphic
           previous = character
           [glyph, left, top - glyph.bearing_y]
         end
+        underline && cursor.round > x ? [[line_glyph(font, cursor.round - Integer(x)), Integer(x), top + thickness(font)], *placed] : placed
       end
       if outline
         raise ArgumentError, "outline_width must be a positive integer" unless outline_width.is_a?(Integer) && outline_width.positive?
@@ -936,6 +937,17 @@ module Glyphic
       target
     end
     private_class_method :draw_lines
+
+    # Fonts name their own thickness, but it is about this one.
+    def thickness(font) = [(font.line_height / 18.0).round, 1].max
+    private_class_method :thickness
+
+    # An underline is one more glyph, so that outlines and turned text include it.
+    def line_glyph(font, width)
+      height = thickness(font)
+      Glyph.new(advance: 0, bearing_x: 0, bearing_y: 0, width: width, height: height, alpha: "\xFF".b * (width * height))
+    end
+    private_class_method :line_glyph
 
     # Returns the cosine and the sine, which are exact for quarter turns.
     def direction(angle)

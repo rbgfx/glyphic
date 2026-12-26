@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Underline text with `underline: true` in `draw`, `draw_text_box`, and `render`.
+
 ## [0.5.0] - 2026-12-25
 
 - Add `with_letter_spacing`, which returns a font with more or less space between characters.

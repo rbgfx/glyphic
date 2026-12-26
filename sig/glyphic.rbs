@@ -25,9 +25,9 @@ module Glyphic
     def measure: (String text, ?width: Numeric?, ?wrap: Symbol?, ?line_spacing: Numeric, ?max_lines: Integer?) -> [Integer, Integer]
     def text_width: (String text) -> Integer
     def with_letter_spacing: (Numeric pixels) -> self
-    def draw: (untyped target, Integer x, Integer y, String text, ?color: untyped, ?baseline: bool, ?outline: untyped, ?outline_width: Integer, ?angle: Numeric, **untyped options) -> untyped
-    def draw_text_box: (untyped target, x: Integer, y: Integer, width: Integer, text: String, ?color: untyped, ?align: Symbol, ?height: Integer?, ?valign: Symbol, ?wrap: Symbol?, ?line_spacing: Numeric, ?max_lines: Integer?, ?outline: untyped, ?outline_width: Integer, ?angle: Numeric, **untyped options) -> untyped
-    def render: (String text, ?color: untyped, ?padding: Integer, ?outline: untyped, ?outline_width: Integer, ?angle: Numeric, **untyped options) -> untyped
+    def draw: (untyped target, Integer x, Integer y, String text, ?color: untyped, ?baseline: bool, ?outline: untyped, ?outline_width: Integer, ?underline: bool, ?angle: Numeric, **untyped options) -> untyped
+    def draw_text_box: (untyped target, x: Integer, y: Integer, width: Integer, text: String, ?color: untyped, ?align: Symbol, ?height: Integer?, ?valign: Symbol, ?wrap: Symbol?, ?line_spacing: Numeric, ?max_lines: Integer?, ?outline: untyped, ?outline_width: Integer, ?underline: bool, ?angle: Numeric, **untyped options) -> untyped
+    def render: (String text, ?color: untyped, ?padding: Integer, ?outline: untyped, ?outline_width: Integer, ?underline: bool, ?angle: Numeric, **untyped options) -> untyped
   end
 
   class Font

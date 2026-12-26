@@ -191,6 +191,17 @@ photo.write("caption.png")
 outline does not change the measured size of the text, so leave room for it at
 the edges, for example with <code>padding: 2</code> in <code>render</code>.
 
+### Underlined text
+
+Pass <code>underline: true</code> to <code>draw</code>, <code>draw_text_box</code>, or
+<code>render</code> for links and headings. Every line of a paragraph gets its own:
+
+~~~ruby
+link = Tessel::Image.new(96, 20, fill: "#ffffff")
+Glyphic.default.draw(link, 4, 4, "Read more", color: "#2563eb", underline: true)
+link.write("link.png")
+~~~
+
 ### Letter spacing
 
 <code>with_letter_spacing</code> returns a font with extra pixels between characters,

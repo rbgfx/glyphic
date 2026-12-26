@@ -186,6 +186,16 @@ RSpec.describe Glyphic do
       expect(Array.new(5) { |x| image[x, 0] }.uniq).to eq([[128, 0, 0, 255]])
     end
 
+    it "underlines every line from its first to its last advance" do
+      expect(picture(font.render("..\n.", underline: true, outline: "#ff0000", padding: 1))).to eq(
+        %w[........ .oooooo. .o#oo#o. .oooooo. oooooooo o######o oo#ooooo .ooo.... ooooo... o###o...]
+      )
+      image = Tessel::Image.new(8, 9)
+      font.draw_text_box(image, x: 1, y: 0, width: 6, text: "..\n.", align: :right, underline: true)
+      expect(picture(image)).to eq(%w[........ ..#..#.. ........ ........ .######. .....#.. ........ ........ ....###.])
+      expect(font.render("", underline: true).width).to eq(0)
+    end
+
     it "clips to the image and draws on pixel surfaces" do
       image = Tessel::Image.new(2, 2)
       font.draw(image, -2, -2, ".", outline: "#ff0000")
