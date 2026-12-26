@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.0] - 2026-12-26
 
 - Load an installed font by its name with `Glyphic.load("Hiragino Sans")`, so that programs with an option for a font file accept names as well.
 - Draw accented letters such as `é`, `ü`, and `ł` with `Glyphic.default`, and common signs such as `’`, `“`, `–`, `°`, `×`, `€`, and `→`. They appeared as `?`.
