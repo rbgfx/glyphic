@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Keep strokes that are thinner than a pixel without `antialias: true`. Small commas looked like periods, an `e` like a `c`, and lines of small Chinese and Japanese characters were missing.
+- Keep strokes that are thinner than a pixel without `antialias: true`. Small commas looked like periods, an `e` like a `c`, and lines of small Chinese and Japanese characters were missing. Some characters such as `_`, `+`, and `=` did not appear at all in sizes up to 10 pixels.
 
 ## [0.7.0] - 2026-12-26
 
