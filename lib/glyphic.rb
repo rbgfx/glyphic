@@ -676,6 +676,13 @@ module Glyphic
           first, count = (((left + right) / 2 - x_min) * scale).floor.clamp(0, width - 1), 1 unless count.positive?
           alpha[row * width + first, count] = "\xFF".b * count
         end
+        # Horizontal strokes can lie between two rows in the same way, so look at each column from the side.
+        each_span(points.map { |x, y| [-y, -x] }, end_points, -x_min, width, scale) do |column, top, bottom|
+          top, bottom = (top + y_max) * scale, (bottom + y_max) * scale
+          next if (top - 0.5).ceil < (bottom - 0.5).ceil
+
+          alpha.setbyte(((top + bottom) / 2).floor.clamp(0, height - 1) * width + column, 255)
+        end
         alpha
       end
 
