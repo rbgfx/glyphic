@@ -470,6 +470,35 @@ RSpec.describe Glyphic do
     expect(font.draw_text_box(Tessel::Image.new(4, 4), x: 0, y: 0, width: 4, height: 4, text: "", valign: :middle).bytes).to eq("\0" * 64)
   end
 
+  it "aligns lines to a position and inside of a rendered image" do
+    font = Glyphic.default
+    width = font.text_width("ABC")
+    short = font.text_width("D")
+    draw = ->(x, **options) { font.draw(Tessel::Image.new(60, 40), x, 2, "ABC\nD", line_spacing: 1.5, **options) }
+    expected = lambda do |left, indent|
+      Tessel::Image.new(60, 40).tap do |image|
+        font.draw(image, left, 2, "ABC")
+        font.draw(image, left + indent, 2 + (font.line_height * 1.5).round, "D")
+      end
+    end
+
+    expect(draw.call(50, align: :right).bytes).to eq(expected.call(50 - width, width - short).bytes)
+    middle = draw.call(30, align: :center)
+    expect(middle.bytes).to eq(expected.call(30 + (-width / 2), (-short / 2) - (-width / 2)).bytes)
+    rendered = font.render("ABC\nD", align: :right, line_spacing: 1.5)
+    expect([rendered.width, rendered.height]).to eq(font.measure("ABC\nD", line_spacing: 1.5))
+    expect(rendered.bytes).to eq(draw.call(50, align: :right).crop(50 - width, 2, rendered.width, rendered.height).bytes)
+  end
+
+  it "names an option that does not exist" do
+    font = Glyphic.default
+    image = Tessel::Image.new(9, 9)
+
+    expect { font.draw(image, 0, 0, "A", outlne: "red") }.to raise_error(ArgumentError, /outlne/)
+    expect { font.render("A", outlne: "red") }.to raise_error(ArgumentError, /outlne/)
+    expect { font.draw_text_box(image, x: 0, y: 0, width: 9, text: "A", align: :centre) }.to raise_error(ArgumentError, /align must be/)
+  end
+
   describe "turned text" do
     let(:font) { described_class.default }
 

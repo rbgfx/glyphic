@@ -867,22 +867,28 @@ module Glyphic
   module Renderer
     module_function
 
-    def draw(font, target, x, y, text, color:, baseline: false, line_spacing: 1.0, **options)
-      lines = Layout.lines(text, font).each_with_index.map { |line, index| [line, x, (font.line_height * line_spacing * index).round] }
+    # Each line starts at x, ends there with align: :right, or has its middle there with :center.
+    def draw(font, target, x, y, text, color:, align: :left, baseline: false, line_spacing: 1.0, **options)
+      lines = Layout.lines(text, font).each_with_index.map do |line, index|
+        [line, x + indent(align, -Layout.width(line, font)), (font.line_height * line_spacing * index).round]
+      end
       draw_lines(font, target, lines, Integer(y), pivot: [x, y], color: color, baseline: baseline, **options)
     end
 
     # The image has the size of the text, or of the box around it when it is turned.
-    def render(font, text, color:, padding:, angle: 0, **options)
-      width, height = font.measure(text)
+    def render(font, text, color:, padding:, angle: 0, align: :left, line_spacing: 1.0, **options)
+      width, height = font.measure(text, line_spacing: line_spacing)
       cosine, sine = direction(angle)
       columns = [0, width * cosine, -height * sine, width * cosine - height * sine].minmax
       rows = [0, width * sine, height * cosine, width * sine + height * cosine].minmax
       left, right = columns.first.floor, columns.last.ceil
       top, bottom = rows.first.floor, rows.last.ceil
       image = Tessel::Image.new(right - left + padding * 2, bottom - top + padding * 2)
-      font.draw(image, padding - left, padding - top, text, color: color, angle: angle, **options)
-      image
+      x, y = padding - left, padding - top
+      lines = Layout.lines(text, font).each_with_index.map do |line, index|
+        [line, x + indent(align, width - Layout.width(line, font)), (font.line_height * line_spacing * index).round]
+      end
+      draw_lines(font, image, lines, y, pivot: [x, y], color: color, angle: angle, **options)
     end
 
     def draw_box(font, target, x:, y:, width:, text:, color:, align:, wrap:, line_spacing:, height: nil, valign: :top, max_lines: nil, **options)
@@ -892,13 +898,7 @@ module Glyphic
       pivot = [x, y]
 
       lines = Layout.lines(text, font, width: width, wrap: wrap, max_lines: max_lines).each_with_index.map do |line, index|
-        line_width = Layout.width(line, font)
-        offset = case align
-        when :center then (width - line_width) / 2
-        when :right then width - line_width
-        else 0
-        end
-        [line, x + offset, (font.line_height * line_spacing * index).round]
+        [line, x + indent(align, width - Layout.width(line, font)), (font.line_height * line_spacing * index).round]
       end
       unless valign == :top || lines.empty?
         space = height - lines.last.last - font.line_height
@@ -907,8 +907,19 @@ module Glyphic
       draw_lines(font, target, lines, y, pivot: pivot, color: color, **options)
     end
 
+    # How far a line starts to the right when this much space is left.
+    def indent(align, space)
+      case align.to_s
+      when "left" then 0
+      when "center" then space / 2
+      when "right" then space
+      else raise ArgumentError, "align must be :left, :center, or :right"
+      end
+    end
+    private_class_method :indent
+
     # Each line is its text, its x position, and its distance from `y`. The text turns around `pivot`.
-    def draw_lines(font, target, lines, y, pivot:, color:, baseline: false, outline: nil, outline_width: 1, underline: false, angle: 0, **_options)
+    def draw_lines(font, target, lines, y, pivot:, color:, baseline: false, outline: nil, outline_width: 1, underline: false, angle: 0)
       turn = [*direction(angle), *pivot.map { |coordinate| Integer(coordinate) }] unless (angle % 360).zero?
       glyphs = lines.flat_map do |line, x, line_y|
         cursor = Integer(x)
@@ -1107,7 +1118,7 @@ module Glyphic
 
   module_function
 
-  def load(path, size: nil, antialias: false, index: 0, axes: nil, **_options)
+  def load(path, size: nil, antialias: false, index: 0, axes: nil)
     signature = File.binread(path, 9).to_s
     if signature.start_with?("STARTFONT")
       BDF.load(path)

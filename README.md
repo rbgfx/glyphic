@@ -66,6 +66,13 @@ font.draw(image, 4, 4, "Hello, rbgfx", color: "#ffffff")
 image.write("hello.png")
 ~~~
 
+The text starts at the position. With <code>align: :center</code> its middle is
+there, and with <code>align: :right</code> its end:
+
+~~~ruby
+font.draw(image, image.width / 2, 22, "in the middle", align: :center)
+~~~
+
 Load an external font with <code>Glyphic.load(path)</code>. It reads BDF
 bitmap fonts, TrueType fonts, and OpenType fonts with CFF or CFF2 outlines, such as
 Noto Sans CJK, Hiragino, and the variable Source Han Sans.
