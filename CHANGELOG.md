@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.0] - 2026-12-26
 
 - Underline text with `underline: true` in `draw`, `draw_text_box`, and `render`.
 
