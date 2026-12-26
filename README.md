@@ -27,7 +27,7 @@ Glyphic loads BDF bitmap fonts and TrueType and OpenType outlines, measures UTF-
 - Outlined text for photos and game screens.
 - Text at any angle.
 - Direct rendering into Tessel images.
-- A built-in font with the ASCII characters for examples and tools.
+- A built-in font with the letters of European languages for examples and tools.
 
 ## Installation
 

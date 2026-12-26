@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Draw accented letters such as `é`, `ü`, and `ł` with `Glyphic.default`, and common signs such as `’`, `“`, `–`, `°`, `×`, `€`, and `→`. They appeared as `?`.
+- Break lines after a hyphen, a dash, or a slash between two letters. A word such as `well-known` moved to the next line as a whole, or left the box.
+- End shortened text with `…` instead of `...` with `Glyphic.default` too, as with other fonts.
 - Center text on a position, or end it there, with `align: :center` and `align: :right` in `draw`. `render` aligns the lines of its image in the same way.
 - Leave room for all lines in `render(text, line_spacing: 2)`. The image was as high as with normal spacing, which cut off the last lines.
 - Raise an error for options that do not exist, such as `outlne:`. They were ignored.

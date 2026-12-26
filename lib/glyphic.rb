@@ -5,6 +5,7 @@ require "tessel"
 require_relative "glyphic/version"
 require_relative "glyphic/cff"
 require_relative "glyphic/gpos"
+require_relative "glyphic/latin"
 require_relative "glyphic/system_fonts"
 require_relative "glyphic/variations"
 
@@ -22,12 +23,14 @@ module Glyphic
     def initialize(**attributes)
       super
       self.alpha = String(alpha || "").b.freeze
-      self.runs ||= build_runs
       @outlines = {}
       freeze
     end
 
     def bytes = alpha
+
+    # Finds the covered parts of each row the first time that a caller asks for them, because `draw` does not.
+    def runs = self[:runs] || (@outlines[:runs] ||= build_runs)
 
     # Returns the rows of the glyph after it grows by `radius` pixels on each side.
     def outline(radius)
@@ -766,7 +769,8 @@ module Glyphic
     IDEOGRAPHIC = '(?:\p{Han}|[\p{Hiragana}\p{Katakana}\u3000-\u303F\u30FB\u30FC\uFF00-\uFF65])'
     NO_LINE_START = '、。，．・：；？！）」』】〕〉》］｝ー々ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶゝゞヽヾ〜～…‥％”’｡｣､･ｰﾞﾟ\)\]\}!?,.:;%'
     NO_LINE_END = '（「『【〔〈《［｛“‘｢\(\[\{'
-    WORD_BREAK = /(?<=[\s\u200B])|(?=\s)|(?:(?<=#{IDEOGRAPHIC})|(?=#{IDEOGRAPHIC}))(?<![#{NO_LINE_END}])(?![#{NO_LINE_START}])/
+    # Between letters, a line can also break after a hyphen or a slash, but not within a date or before an option.
+    WORD_BREAK = /(?<=[\s\u200B])|(?=\s)|(?<=[\p{L}\p{N}][-\/\u2010\u2013\u2014])(?=\p{L})|(?:(?<=#{IDEOGRAPHIC})|(?=#{IDEOGRAPHIC}))(?<![#{NO_LINE_END}])(?![#{NO_LINE_START}])/
     # Fonts have no shape for these characters, or a visible one that is not meant for the reader.
     INVISIBLE = /[\u00AD\u200C-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF\u{E0100}-\u{E01EF}]/
     private_constant :IDEOGRAPHIC, :NO_LINE_START, :NO_LINE_END, :WORD_BREAK, :INVISIBLE
@@ -1258,8 +1262,8 @@ module Glyphic
         "}" => %w[01000 00100 00100 00010 00100 00100 01000],
         "~" => %w[00000 00000 01000 10101 00010 00000 00000]
       )
-      glyphs = patterns.transform_keys(&:ord).transform_values do |rows|
-        alpha = rows.join.chars.map { |bit| bit == "1" ? 255 : 0 }.pack("C*")
+      glyphs = Latin.add_to(patterns).transform_keys(&:ord).transform_values do |rows|
+        alpha = rows.join.b.tr("01", "\x00\xFF".b)
         Glyph.new(advance: 6, bearing_x: 0, bearing_y: 7, width: 5, height: rows.length, alpha: alpha)
       end
       Font.new(glyphs, line_height: 9, ascent: 7)

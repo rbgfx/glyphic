@@ -217,6 +217,28 @@ RSpec.describe Glyphic do
     end
   end
 
+  it "draws the letters of European languages and common signs with the built-in font" do
+    font = Glyphic.default
+    letters = "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõöøùúûüýþÿ" \
+              "ĀāĂăĄąĆćĈĉĊċČčĎďĐđĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĨĩĪīĬĭĮįİıĴĵĶķĹĺĻļĽľŁłŃńŅņŇň" \
+              "ŌōŎŏŐőŒœŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽžȘșȚțẞ"
+    signs = "\u00A0¡¢£¥§©«®°±²³µ·¹»½¿×÷‐–—‘’‚“”„•…‹›€←↑→↓−≤≥"
+    expect((letters + signs).chars.reject { |character| font.glyph?(character) }).to be_empty
+    expect((letters + signs).chars.map { |character| font.glyph(character) }).to all(have_attributes(width: 5, bearing_y: 7, height: be_between(7, 8)))
+    rows = ->(character) { font.glyph(character).alpha.unpack("C*").each_slice(5).map { |row| row.map { |alpha| alpha.zero? ? "." : "#" }.join } }
+    expect(rows.call("é")).to eq(%w[...#. ..#.. .###. #...# ##### #.... .###.])
+    expect(rows.call("e\u0301".unicode_normalize)).to eq(rows.call("é"))
+    expect(font.glyph("é").runs.first(4)).to eq([[3, 3, 0], [2, 2, 1], [1, 3, 2], [0, 0, 3]])
+    expect(rows.call("Ç")).to eq([*rows.call("C"), "..#.."])
+  end
+
+  it "breaks a line after a hyphen or a slash between letters, but not in dates, options, and numbers" do
+    lines = ->(text, columns) { Glyphic::Layout.lines(text, Glyphic.default, width: columns * 6, wrap: :word) }
+    expect(lines.call("a well-known and/or thing", 7)).to eq(["a well-", "known", "and/or", "thing"])
+    expect(lines.call("a well-known and/or thing", 5)).to eq(["a", "well-", "known", "and/", "or", "thing"])
+    expect(lines.call("on 2026-12-26 use --mock 1/2", 5)).to eq(["on", "2026-12-26", "use", "--mock", "1/2"])
+  end
+
   it "draws white text by default through a font chain" do
     direct, chained = Array.new(2) { Tessel::Image.new(20, 12) }
     Glyphic.default.draw(direct, 1, 1, "Ab")
@@ -401,9 +423,11 @@ RSpec.describe Glyphic do
   end
 
   it "cuts text after a number of lines" do
-    font = described_class.default
     text = "one two three four five"
+    letters = described_class.default
+    font = described_class::Font.new((" ".."z").to_h { |character| [character.ord, letters.glyph(character)] }, line_height: 9, ascent: 7)
 
+    expect(described_class::Layout.lines(text, letters, width: 48, wrap: :word, max_lines: 2)).to eq(["one two", "three…"])
     expect(described_class::Layout.lines(text, font, width: 48, wrap: :word, max_lines: 2)).to eq(["one two", "three..."])
     expect(described_class::Layout.lines(text, font, width: 48, wrap: :word, max_lines: 9)).to eq(["one two", "three", "four", "five"])
     expect(described_class::Layout.lines("a\nb\nc", font, max_lines: 2)).to eq(%w[a b...])
