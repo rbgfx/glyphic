@@ -778,7 +778,9 @@ module Glyphic
     WORD_BREAK = /(?<=[\s\u200B])|(?=\s)|(?<=[\p{L}\p{N}][-\/\u2010\u2013\u2014])(?=\p{L})|(?:(?<=#{IDEOGRAPHIC})|(?=#{IDEOGRAPHIC}))(?<![#{NO_LINE_END}])(?![#{NO_LINE_START}])/
     # Fonts have no shape for these characters, or a visible one that is not meant for the reader.
     INVISIBLE = /[\u00AD\u200C-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF\u{E0100}-\u{E01EF}]/
-    private_constant :IDEOGRAPHIC, :NO_LINE_START, :NO_LINE_END, :WORD_BREAK, :INVISIBLE
+    # Justified text gets wider between words, and beside Chinese and Japanese characters.
+    STRETCH = /(?<=\s)(?=\S)|(?<=#{IDEOGRAPHIC})(?=\S)|(?<=\S)(?=#{IDEOGRAPHIC})/
+    private_constant :IDEOGRAPHIC, :NO_LINE_START, :NO_LINE_END, :WORD_BREAK, :INVISIBLE, :STRETCH
 
     module_function
 
@@ -798,7 +800,20 @@ module Glyphic
       end
     end
 
-    def lines(text, font, width: nil, wrap: nil, tab_width: 4, max_lines: nil, balance: false)
+    def lines(text, font, **options) = paragraphs(text, font, **options).flatten
+
+    # The positions of the characters in a line that can move to the right, and how far each moves on from the last.
+    def stretch(line, font, width)
+      space = width - width(line, font)
+      start = line.index(/\S/)
+      return if space <= 0 || start.nil?
+
+      positions = line.to_enum(:scan, STRETCH).map { Regexp.last_match.begin(0) }.select { |position| position > start }
+      [positions, space.fdiv(positions.length)] if positions.any?
+    end
+
+    # The lines of each paragraph. Text that is cut ends in a paragraph of one line.
+    def paragraphs(text, font, width: nil, wrap: nil, tab_width: 4, max_lines: nil, balance: false)
       raise ArgumentError, "max_lines must be a positive integer" unless max_lines.nil? || (max_lines.is_a?(Integer) && max_lines.positive?)
 
       words = width && %i[word break_word].include?(wrap&.to_sym)
@@ -815,8 +830,11 @@ module Glyphic
         fits = max_lines.nil? || paragraphs.sum { |_, wrapped| wrapped.length } <= max_lines
         paragraphs.map! { |chunks, wrapped| fits ? balance_chunks(chunks, wrapped, font, width) : wrapped }
       end
-      result = paragraphs.flatten
-      max_lines && result.length > max_lines ? [*result.first(max_lines - 1), shorten(result[max_lines - 1], font, width)] : result
+      return paragraphs unless max_lines && paragraphs.sum(&:length) > max_lines
+
+      rest = max_lines - 1
+      kept = paragraphs.map { |lines| lines.first(rest).tap { |first| rest -= first.length } }
+      [*kept.reject(&:empty?), [shorten(paragraphs.flatten[max_lines - 1], font, width)]]
     end
 
     def wrap_chunks(chunks, font, width)
@@ -922,11 +940,16 @@ module Glyphic
 
       pivot = [x, y]
 
-      lines = Layout.lines(text, font, width: width, wrap: wrap, max_lines: max_lines, balance: balance).each_with_index.map do |line, index|
-        [line, x + indent(align, width - Layout.width(line, font)), (font.line_height * line_spacing * index).round]
+      paragraphs = Layout.paragraphs(text, font, width: width, wrap: wrap, max_lines: max_lines, balance: balance)
+      justify = align.to_s == "justify"
+      # The last line of a paragraph keeps its length.
+      lines = paragraphs.flat_map { |lines| lines.each_with_index.map { |line, index| [line, justify && index < lines.length - 1] } }
+      lines = lines.each_with_index.map do |(line, stretched), index|
+        left = justify ? x : x + indent(align, width - Layout.width(line, font))
+        [line, left, (font.line_height * line_spacing * index).round, *(Layout.stretch(line, font, width) if stretched)]
       end
       unless valign == :top || lines.empty?
-        space = height - lines.last.last - font.line_height
+        space = height - lines.last[2] - font.line_height
         y += valign == :middle ? space / 2 : space
       end
       draw_lines(font, target, lines, y, pivot: pivot, color: color, **options)
@@ -938,21 +961,22 @@ module Glyphic
       when "left" then 0
       when "center" then space / 2
       when "right" then space
-      else raise ArgumentError, "align must be :left, :center, or :right"
+      else raise ArgumentError, "align must be :left, :center, or :right, or :justify in draw_text_box"
       end
     end
     private_class_method :indent
 
-    # Each line is its text, its x position, and its distance from `y`. The text turns around `pivot`.
+    # Each line is its text, its x position, its distance from `y`, and what Layout.stretch returns. The text turns around `pivot`.
     def draw_lines(font, target, lines, y, pivot:, color:, baseline: false, outline: nil, outline_width: 1, underline: false, angle: 0)
       turn = [*direction(angle), *pivot.map { |coordinate| Integer(coordinate) }] unless (angle % 360).zero?
-      glyphs = lines.flat_map do |line, x, line_y|
+      glyphs = lines.flat_map do |line, x, line_y, stretched, gap|
         cursor = Integer(x)
         top = Integer(y + line_y) + (baseline ? 0 : font.ascent)
         previous = nil
-        placed = line.each_char.map do |character|
+        placed = line.each_char.with_index.map do |character, index|
           glyph = font.glyph(character)
           cursor += font.kerning(previous, character) if previous
+          cursor += gap if stretched&.include?(index)
           left = (cursor + glyph.bearing_x).round
           cursor += glyph.advance
           previous = character

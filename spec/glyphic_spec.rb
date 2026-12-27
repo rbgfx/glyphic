@@ -520,6 +520,25 @@ RSpec.describe Glyphic do
     expect(rendered.bytes).to eq(draw.call(50, align: :right).crop(50 - width, 2, rendered.width, rendered.height).bytes)
   end
 
+  it "stretches the lines of a paragraph to both edges of the box, except the last one" do
+    glyphs = "abc 文、".each_char.to_h { |character| [character.ord, described_class::Glyph.new(advance: 10, bearing_x: 0, bearing_y: 8, width: 10, height: 1, alpha: (character == " " ? "\0" : "\xFF").b.ljust(10, "\0"))] }
+    font = described_class::Font.new(glyphs, line_height: 10, ascent: 8)
+    # The first column of each letter in each line.
+    starts = lambda do |text, width, **options|
+      image = Tessel::Image.new(width + 5, 60)
+      font.draw_text_box(image, x: 5, y: 0, width: width, text: text, align: :justify, **options)
+      0.step(50, 10).map { |y| (0...image.width).select { |x| image[x, y].last.positive? } }.reject(&:empty?)
+    end
+
+    expect(starts.call("a b c abc", 60)).to eq([[5, 30, 55], [5, 15, 25]])
+    expect(starts.call("a b c\nabc a\nb", 60)).to eq([[5, 25, 45], [5, 15, 25, 45], [5]])
+    expect(starts.call("文文、文文文、", 45)).to eq([[5, 17, 28, 40], [5, 15, 25]])
+    expect(starts.call("a b c a b c", 60, max_lines: 1).first.first(2)).to eq([5, 25])
+    expect(starts.call("abc abc", 45)).to eq([[5, 15, 25], [5, 15, 25]])
+    expect(starts.call(" a b c", 40)).to eq([[15, 35], [5]])
+    expect { font.draw(Tessel::Image.new(9, 9), 0, 0, "a", align: :justify) }.to raise_error(ArgumentError, /:justify in draw_text_box/)
+  end
+
   it "names an option that does not exist" do
     font = Glyphic.default
     image = Tessel::Image.new(9, 9)

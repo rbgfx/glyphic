@@ -139,7 +139,9 @@ card.write("card.png")
 ~~~
 
 Set <code>align:</code> to <code>:left</code> (the default),
-<code>:center</code>, or <code>:right</code>. Set <code>wrap:</code> to
+<code>:center</code>, <code>:right</code>, or <code>:justify</code>, which widens the
+spaces so that every line except the last one of a paragraph reaches both edges. In
+Chinese and Japanese text, it spreads the characters. Set <code>wrap:</code> to
 <code>:word</code> (the default), <code>:break_word</code>, <code>:char</code>, or
 <code>nil</code> to break only at newlines.
 
