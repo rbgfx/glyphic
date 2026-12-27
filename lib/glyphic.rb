@@ -1341,7 +1341,7 @@ module Glyphic
     elsif signature.start_with?("\x00\x01\x00\x00", "true", "ttcf", "OTTO")
       TrueType.load(path, size: size || 16, antialias: antialias, index: index, axes: axes)
     else
-      raise UnsupportedError, "unknown font format"
+      raise UnsupportedError, "unknown font format: #{path}"
     end
   end
 

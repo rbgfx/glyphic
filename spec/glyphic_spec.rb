@@ -866,6 +866,15 @@ RSpec.describe Glyphic do
       end
     end
 
+    it "names a wrong font file and the image formats" do
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "notes.txt")
+        File.write(path, "text")
+        expect(glyphic("render", "a", "-o", "a.png", "--font", path)[1]).to eq("glyphic: unknown font format: #{path}\n")
+        expect(glyphic("render", "a", "-o", path)[1]).to eq("glyphic: unknown image format: #{path}; use .png, .jpg, .svg, .bmp, or .ppm\n")
+      end
+    end
+
     it "writes outlines into an SVG file" do
       Dir.mktmpdir do |directory|
         path = File.join(directory, "text.svg")

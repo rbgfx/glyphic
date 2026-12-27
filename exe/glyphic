@@ -76,6 +76,9 @@ end
 
 def render(text, output, background: "#ffffff", padding: nil, size: 32, fonts: [], color: "#000000", width: nil, align: :left, outline: nil, vertical: false, height: nil)
   raise ArgumentError, "the text is empty" if text.strip.empty?
+  unless output == "-" || %w[.png .jpg .jpeg .svg .bmp .ppm .pnm].include?(File.extname(output).downcase)
+    raise ArgumentError, "unknown image format: #{output}; use .png, .jpg, .svg, .bmp, or .ppm"
+  end
 
   padding ||= size / 2
   face = fonts.any? ? Glyphic.load(fonts, size: size, antialias: true) : Glyphic.default
