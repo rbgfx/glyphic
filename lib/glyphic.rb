@@ -29,6 +29,7 @@ module Glyphic
 
     def bytes = alpha
 
+    remove_method :runs
     # Finds the covered parts of each row the first time that a caller asks for them, because `draw` does not.
     def runs = self[:runs] || (@outlines[:runs] ||= build_runs)
 
