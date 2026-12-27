@@ -18,6 +18,18 @@ module Glyphic
     # The colors of an emoji.
     attr_reader image: untyped
     def outline: (Integer radius) -> Array[String]
+    # Closed outlines in pixels to the right of the origin and below it.
+    def contours: () -> Array[Array[[Numeric, Numeric]]]
+  end
+
+  # A target for the draw methods that collects outlines in place of pixels.
+  class Contours
+    include Enumerable[Array[[Numeric, Numeric]]]
+    def initialize: () -> void
+    def each: () { (Array[[Numeric, Numeric]]) -> untyped } -> self
+            | () -> Enumerator[Array[[Numeric, Numeric]], self]
+    # The data of an SVG path.
+    def svg_path: () -> String
   end
 
   interface _TextRenderer

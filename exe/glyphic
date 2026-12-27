@@ -20,7 +20,8 @@ USAGE = <<~TEXT
          glyphic fonts [PART] [--for TEXT]
 
   render draws a text, black on white by default. With - as TEXT, it reads the standard input, and
-  with -o -, it writes a PNG to the standard output.
+  with -o -, it writes a PNG to the standard output. An IMAGE that ends in .svg gets the outlines of
+  the letters, which stay sharp in any size and need no font.
   --font takes a font file or the name of an installed font. Without it, render uses the built-in
   pixel font, which has the letters of European languages. With several fonts, each character comes
   from the first one that has it, so an emoji font can follow the one for the letters.
@@ -38,37 +39,68 @@ def warn_of_missing_characters(face, name, text)
   warn "glyphic: #{name} has no #{missing.join(" ")}; list fonts that do with: glyphic fonts --for '#{missing.join}'"
 end
 
-def draw(text, fonts:, size:, color:, width:, align:, outline:, vertical:, height:)
-  face = fonts.any? ? Glyphic.load(fonts, size: size, antialias: true) : Glyphic.default
-  warn_of_missing_characters(face, fonts.empty? ? "the built-in font" : fonts.join(", "), text)
-  # The built-in font has one size, so its pixels grow.
-  scale = fonts.any? ? 1 : [(size / face.line_height.to_f).round, 1].max
-  edge = outline ? (fonts.any? ? [size / 12, 1].max : 1) : 0
-  style = { color: color, align: align }
+# Draws the text on the canvas that the block returns for its size, which includes a margin on each side.
+def draw(text, face, edge, margin, color:, width:, align:, outline:, vertical:, height:)
+  style = { color: color }
   style.update(outline: outline, outline_width: edge) if outline
   if vertical
-    inner = height && height / scale - edge * 2
-    raise ArgumentError, "--height is too small" if inner && !inner.positive?
+    raise ArgumentError, "--height is too small" if height && !height.positive?
 
-    layer = face.render_vertical(text, padding: edge, height: inner, line_spacing: 1.4, color: color, **style.slice(:outline, :outline_width))
-  elsif width
-    inner = width / scale - edge * 2
-    raise ArgumentError, "--width is too small" unless inner.positive?
-
-    layer = Tessel::Image.new(inner + edge * 2, face.measure(text, width: inner).last + edge * 2)
-    face.draw_text_box(layer, x: edge, y: edge, width: inner, text: text, **style)
-  else
-    layer = face.render(text, **style)
+    columns, length = face.measure_vertical(text, height: height, line_spacing: 1.4)
+    canvas = yield columns + margin * 2, length + margin * 2
+    return face.draw_vertical(canvas, columns + margin, margin, text, height: height && length, line_spacing: 1.4, **style)
   end
-  scale > 1 ? layer.scale_nearest(layer.width * scale, layer.height * scale) : layer
+  raise ArgumentError, "--width is too small" if width && !width.positive?
+
+  columns, rows = face.measure(text, width: width)
+  canvas = yield (width || columns) + margin * 2, rows + margin * 2
+  face.draw_text_box(canvas, x: margin, y: margin, width: width || columns, text: text, align: align, wrap: (:word if width), **style)
+end
+
+def svg(path, width, height, scale, edge, padding, background, color, outline)
+  paint = lambda do |name, value|
+    *channels, alpha = Tessel::Color.pack(value).bytes
+    %(#{name}="#{format("#%02x%02x%02x", *channels)}"#{%( #{name}-opacity="#{(alpha / 255.0).round(3)}") if alpha < 255})
+  end
+  lines = %(<path d="#{path}" fill="none" #{paint.call("stroke", outline)} stroke-width="#{edge * 2}" stroke-linejoin="round"/>\n) if outline
+  width, height = [width, height].map { |length| length * scale + padding * 2 }
+  <<~SVG
+    <svg xmlns="http://www.w3.org/2000/svg" width="#{width}" height="#{height}" viewBox="0 0 #{width} #{height}">
+    <rect width="100%" height="100%" #{paint.call("fill", background)}/>
+    <g transform="translate(#{padding} #{padding}) scale(#{scale})">
+    #{lines}<path d="#{path}" #{paint.call("fill", color)}/>
+    </g>
+    </svg>
+  SVG
 end
 
 def render(text, output, background: "#ffffff", padding: nil, size: 32, fonts: [], color: "#000000", width: nil, align: :left, outline: nil, vertical: false, height: nil)
   raise ArgumentError, "the text is empty" if text.strip.empty?
 
   padding ||= size / 2
-  layer = draw(text, fonts: fonts, size: size, color: color, width: width, align: align, outline: outline, vertical: vertical, height: height)
-  image = Tessel::Image.new(layer.width + padding * 2, layer.height + padding * 2, fill: background).blit(layer, padding, padding)
+  face = fonts.any? ? Glyphic.load(fonts, size: size, antialias: true) : Glyphic.default
+  warn_of_missing_characters(face, fonts.empty? ? "the built-in font" : fonts.join(", "), text)
+  # The built-in font has one size, so its pixels grow.
+  scale = fonts.any? ? 1 : [(size / face.line_height.to_f).round, 1].max
+  edge = outline ? (fonts.any? ? [size / 12, 1].max : 1) : 0
+  width, height = [width, height].map { |length| length && length / scale - edge * 2 }
+  options = { color: color, width: width, align: align, outline: outline, vertical: vertical, height: height }
+  if File.extname(output).downcase == ".svg"
+    letters = Glyphic::Contours.new
+    sizes = nil
+    draw(text, face, edge, edge, **options, outline: nil) { |*lengths| sizes = lengths; letters }
+    File.write(output, svg(letters.svg_path, *sizes, scale, edge, padding, background, color, outline))
+    return puts output
+  end
+
+  if scale > 1
+    layer = draw(text, face, edge, edge, **options) { |*lengths| Tessel::Image.new(*lengths) }
+    layer = layer.scale_nearest(layer.width * scale, layer.height * scale)
+    image = Tessel::Image.new(layer.width + padding * 2, layer.height + padding * 2, fill: background).blit(layer, padding, padding)
+  else
+    # Some letters, such as Å, reach into the padding.
+    image = draw(text, face, edge, edge + padding, **options) { |*lengths| Tessel::Image.new(*lengths, fill: background) }
+  end
   return $stdout.binmode.write(Tessel::PNG.encode(image)) if output == "-"
 
   image.write(output)

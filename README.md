@@ -28,6 +28,7 @@ Glyphic loads BDF bitmap fonts and TrueType and OpenType outlines, measures UTF-
 - Color emoji from Apple Color Emoji and Noto Color Emoji.
 - Outlined text for photos and game screens.
 - Text at any angle.
+- Outlines of the letters for SVG files, plotters, and 3D models.
 - Direct rendering into Tessel images.
 - A built-in font with the letters of European languages for examples and tools.
 
@@ -117,10 +118,12 @@ finds a font for it:
 glyphic fonts --for "見出し"
 glyphic render "見出し" --font "Hiragino Sans" --size 48 --color white --background "#1e3a8a" -o title.png
 glyphic render "春はあけぼの" --font "Hiragino Mincho ProN" --vertical -o spring.png
+glyphic render "Ruby" --font Georgia --size 120 -o logo.svg
 echo "A long text that wraps" | glyphic render - --width 320 --align center -o text.png
 ~~~
 
-<code>glyphic help</code> lists all options.
+An SVG file holds the outlines of the letters, so it stays sharp in any size, also on a computer
+without the font. <code>glyphic help</code> lists all options.
 
 ### Variable fonts
 
@@ -299,6 +302,27 @@ or two digits and marks such as <code>!?</code> stay upright, and Latin words li
 <code>align:</code> is <code>:top</code>, <code>:middle</code>, or <code>:bottom</code>, and
 <code>outline:</code> works as in <code>draw</code>. <code>measure_vertical</code> returns the size, and
 <code>render_vertical</code> an image of it.
+
+### Outlines
+
+A <code>Glyphic::Contours</code> takes the place of the image in <code>draw</code>,
+<code>draw_text_box</code>, and <code>draw_vertical</code>. It collects the outlines of the letters,
+for example for an SVG file or a pen plotter:
+
+~~~ruby
+font = Glyphic.system_font("Georgia", "DejaVu Serif", size: 64)
+letters = Glyphic::Contours.new
+font.draw(letters, 10, 10, "Ruby")
+letters.each { |points| puts "#{points.length} points from #{points.first.inspect}" }
+
+File.write("ruby.svg", <<~SVG)
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><path d="#{letters.svg_path}"/></svg>
+SVG
+~~~
+
+Each outline is a closed list of points in pixels. Holes, as in "b", are outlines in the other direction.
+The curves are lines that stay within a hundredth of a pixel, so take a larger size for more detail.
+Bitmap fonts give rectangles, and color emoji raise <code>Glyphic::UnsupportedError</code>.
 
 ### Text in several languages
 

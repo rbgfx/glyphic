@@ -866,6 +866,26 @@ RSpec.describe Glyphic do
       end
     end
 
+    it "writes outlines into an SVG file" do
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "text.svg")
+        output, error, status = glyphic("render", "-", "-o", path, "--size", "20", "--padding", "3", "--color", "#ff000080", "--outline", "#0000ff", input: "|")
+        expect([output, error, status.exitstatus]).to eq(["#{path}\n", "", 0])
+        svg = File.read(path)
+        expect(svg).to include('<rect width="100%" height="100%" fill="#ffffff"/>', 'translate(3 3) scale(2)', 'fill="none" stroke="#0000ff" stroke-width="2"', 'fill="#ff0000" fill-opacity="0.502"')
+        expect(svg.scan(/d="M[^"]+Z"/).uniq.length).to eq(1)
+      end
+    end
+
+    it "keeps the outline and high letters inside of the image" do
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "text.png")
+        glyphic("render", "l", "-o", path, "--size", "9", "--padding", "0", "--outline", "#ff0000")
+        plain = Glyphic.default.render("l", padding: 1, color: "#000000", outline: "#ff0000")
+        expect(Tessel.read(path).bytes).to eq(Tessel::Image.new(plain.width, plain.height, fill: "#ffffff").blit(plain, 0, 0).bytes)
+      end
+    end
+
     it "draws a text into an image" do
       Dir.mktmpdir do |directory|
         path = File.join(directory, "text.png")
@@ -1059,6 +1079,67 @@ RSpec.describe Glyphic do
       offset += data.bytesize
     end
     directory + tables.values.join
+  end
+
+  describe Glyphic::Contours do
+    let(:contours) { described_class.new }
+
+    def bounds = contours.to_a.flatten(1).transpose.map(&:minmax)
+
+    it "collects the letters of a font at the places of their pixels" do
+      font = load_ttf(size: 16)
+      expect(font.draw(contours, 3, 5, "AB")).to equal(contours)
+
+      expect(contours.map(&:sort)).to eq([3, 19].map { |x| [[x, 5], [x, 21], [x + 16, 5], [x + 16, 21]] })
+      expect(contours.svg_path).to eq("M3 21L19 21L19 5L3 5ZM19 21L35 21L35 5L19 5Z")
+    end
+
+    it "follows boxes, turns, underlines, and variable fonts" do
+      font = load_ttf(size: 16)
+      font.draw_text_box(contours, x: 10, y: 0, width: 40, text: "A A A", align: :right)
+      expect(bounds).to eq([[10, 50], [0, 32]])
+
+      turned = described_class.new
+      font.draw(turned, 0, 0, "AB", angle: 90)
+      expect(turned.to_a.flatten(1).transpose.map(&:minmax)).to eq([[-16, 0], [0, 32]])
+      expect(font.draw(described_class.new, 0, 0, "A", underline: true).count).to eq(2)
+
+      bold = load_ttf(size: 16, axes: { wght: 800 }, fvar: fvar, gvar: gvar(["", wider, ""]))
+      expect(bold.draw(described_class.new, 0, 0, "A").first.map(&:first).max).to eq(24)
+    end
+
+    it "keeps curves within a hundredth of a pixel, with few points" do
+      # A circle whose points all lie off the curve.
+      corners = [1, 0, 0, 1024, 1024].pack("s>5") + [3, 0].pack("n2") + [0, 0, 0, 0].pack("C4") + [0, 1024, 0, -1024, 0, 0, 1024, 0].pack("s>8")
+      load_ttf(size: 100, glyph: corners).draw(contours, 0, 0, "A")
+      # Four parabolas in place of the quarters of a circle.
+      distances = contours.first.map { |x, y| Math.hypot(x - 50, y - 50) }
+
+      expect(contours.count).to eq(1)
+      expect(contours.first.length).to be_between(100, 200)
+      expect(distances).to all(be_between(49.99, 53.1))
+    end
+
+    it "makes rectangles of bitmap fonts" do
+      image = Tessel::Image.new(40, 12)
+      Glyphic.default.draw(image, 1, 2, "Hi!")
+      Glyphic.default.draw(contours, 1, 2, "Hi!")
+      covered = contours.flat_map do |points|
+        (left, right), (top, bottom) = points.transpose.map(&:minmax)
+        [*left...right].product([*top...bottom])
+      end
+
+      expect(covered).to match_array([*0...40].product([*0...12]).select { |x, y| image[x, y][3].positive? })
+      expect(contours.count).to be < 12
+    end
+
+    it "explains what has no outlines" do
+      picture = Glyphic::Glyph.new(advance: 1, bearing_x: 0, bearing_y: 1, width: 1, height: 1, image: Tessel::Image.new(1, 1))
+      emoji = Glyphic::Font.new({ 65 => picture }, line_height: 1, ascent: 1)
+
+      expect { emoji.draw(contours, 0, 0, "A") }.to raise_error(Glyphic::UnsupportedError, /emoji/)
+      expect { Glyphic.default.draw(contours, 0, 0, "A", outline: "#000") }.to raise_error(ArgumentError, /outline:/)
+    end
   end
 
   describe "vertical text" do

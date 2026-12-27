@@ -7,6 +7,7 @@ require_relative "glyphic/version"
 require_relative "glyphic/cff"
 require_relative "glyphic/character_map"
 require_relative "glyphic/color_glyphs"
+require_relative "glyphic/contours"
 require_relative "glyphic/emoji_sequences"
 require_relative "glyphic/gpos"
 require_relative "glyphic/latin"
@@ -27,10 +28,11 @@ module Glyphic
 
   # `image` holds the colors of an emoji, and `alpha` its shape.
   Glyph = Struct.new(:advance, :bearing_x, :bearing_y, :width, :height, :alpha, :runs, :image, keyword_init: true) do
-    def initialize(**attributes)
-      super
+    def initialize(contours: nil, **attributes)
+      super(**attributes)
       self.alpha = String(alpha || "").b.freeze
       @outlines = {}
+      @contours = contours
       freeze
     end
 
@@ -40,12 +42,31 @@ module Glyphic
     # Finds the covered parts of each row the first time that a caller asks for them, because `draw` does not.
     def runs = self[:runs] || (@outlines[:runs] ||= build_runs)
 
+    # Returns the closed outlines of the glyph as lists of points, in pixels to the right of its origin and below it.
+    # Those of a glyph that has only pixels are rectangles.
+    def contours
+      raise UnsupportedError, "a color emoji is a picture without outlines" if image
+
+      @outlines[:contours] ||= (@contours ? @contours.call : pixel_contours).freeze
+    end
+
     # Returns the rows of the glyph after it grows by `radius` pixels on each side.
     def outline(radius)
       @outlines[radius] ||= build_outline(radius).freeze
     end
 
     private
+
+    # Equal parts of neighboring rows become one rectangle.
+    def pixel_contours
+      runs.group_by { |first, last, _| [first, last] }.flat_map do |(first, last), parts|
+        left, right = bearing_x + first, bearing_x + last + 1
+        parts.map(&:last).slice_when { |row, following| following > row + 1 }.map do |rows|
+          top, bottom = rows.first - bearing_y, rows.last + 1 - bearing_y
+          [[left, top], [right, top], [right, bottom], [left, bottom]]
+        end
+      end
+    end
 
     # Each pixel takes the highest coverage inside the circle around it.
     def build_outline(radius)
@@ -414,25 +435,39 @@ module Glyphic
           color = @color_glyphs.find(index)
           return color_glyph(color, (advance * scale).round) if color || (@cff.nil? && @glyf.nil?)
         end
-        points, end_points, x_min, y_min, x_max, y_max, _, placement = @cff ? cff_outline(index) : outline(index, [])
-        placed_by, origin, growth = placement
+        points, end_points, x_min, y_min, x_max, y_max, growth = placed_outline(index)
         advance += growth if @variations
         return Glyph.new(advance: (advance * scale).round, bearing_x: 0, bearing_y: 0, width: 0, height: 0, alpha: "".b) if points.empty?
-        unless @cff || (shift = bearing_shift(placed_by) - origin).zero?
-          points = points.map { |x, y| [x + shift, y] }
-          x_min += shift
-          x_max += shift
-        end
+        # Few callers need them, so they are read again then.
+        contours = -> { glyph_contours(index) }
         if @antialias || index.zero?
-          glyph = antialiased_glyph(points, end_points, x_min, y_min, x_max, y_max, scale, (advance * scale).round)
+          glyph = antialiased_glyph(points, end_points, x_min, y_min, x_max, y_max, scale, (advance * scale).round, contours)
           # The thin lines of the box for missing characters can lie between the centers of pixels.
-          return @antialias ? glyph : Glyph.new(**glyph.to_h, alpha: glyph.alpha.tr("^\0", "\xFF".b))
+          return @antialias ? glyph : Glyph.new(**glyph.to_h, alpha: glyph.alpha.tr("^\0", "\xFF".b), contours: contours)
         end
 
         width = [(x_max - x_min) * scale, 1].max.ceil
         height = [(y_max - y_min) * scale, 1].max.ceil
         alpha = rasterize(points, end_points, x_min, y_min, x_max, y_max, width, height, scale)
-        Glyph.new(advance: (advance * scale).round, bearing_x: (x_min * scale).floor, bearing_y: (y_max * scale).ceil, width: width, height: height, alpha: alpha)
+        Glyph.new(advance: (advance * scale).round, bearing_x: (x_min * scale).floor, bearing_y: (y_max * scale).ceil, width: width, height: height, alpha: alpha, contours: contours)
+      end
+
+      # Returns the points of a glyph at their place, the last one of each contour, the bounds, and the growth of the advance width.
+      def placed_outline(index)
+        points, end_points, x_min, y_min, x_max, y_max, _, (placed_by, origin, growth) = @cff ? cff_outline(index) : outline(index, [])
+        shift = @cff || points.empty? ? 0 : bearing_shift(placed_by) - origin
+        return [points, end_points, x_min, y_min, x_max, y_max, growth] if shift.zero?
+
+        [points.map { |x, y| [x + shift, y] }, end_points, x_min + shift, y_min, x_max + shift, y_max, growth]
+      end
+
+      def glyph_contours(index)
+        points, end_points = placed_outline(index)
+        scale = @size / @units_per_em
+        [-1, *end_points].each_cons(2).filter_map do |before, last|
+          contour = Contours.thin(points[before + 1..last].map { |x, y| [x * scale, -y * scale] })
+          contour if contour.length > 2
+        end
       end
 
       # A font without outlines has no image for some characters, such as the space.
@@ -689,7 +724,7 @@ module Glyphic
       end
 
       # Aligns the bitmap to the pixel grid so that every glyph shares the same baseline.
-      def antialiased_glyph(points, end_points, x_min, y_min, x_max, y_max, scale, advance)
+      def antialiased_glyph(points, end_points, x_min, y_min, x_max, y_max, scale, advance, contours)
         left = (x_min * scale).floor
         top = (y_max * scale).ceil
         width = [(x_max * scale).ceil - left, 1].max
@@ -717,7 +752,7 @@ module Glyphic
           full += changes[index]
           ((value + full) * 255 / VERTICAL_SAMPLES).round.clamp(0, 255)
         end.pack("C*")
-        Glyph.new(advance: advance, bearing_x: left, bearing_y: top, width: width, height: height, alpha: alpha)
+        Glyph.new(advance: advance, bearing_x: left, bearing_y: top, width: width, height: height, alpha: alpha, contours: contours)
       end
 
       # Yields the horizontal spans inside the outline, using the nonzero winding rule, for each scanline center.
@@ -1061,6 +1096,11 @@ module Glyphic
     end
 
     def paint(target, glyphs, turn, color:, outline: nil, outline_width: 1)
+      if target.is_a?(Contours)
+        raise ArgumentError, "Glyphic::Contours takes no outline:; draw its lines instead" if outline
+
+        return target.add(glyphs, turn)
+      end
       if outline
         raise ArgumentError, "outline_width must be a positive integer" unless outline_width.is_a?(Integer) && outline_width.positive?
 
