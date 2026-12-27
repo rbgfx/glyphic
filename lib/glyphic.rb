@@ -875,6 +875,8 @@ module Glyphic
     def paragraphs(text, font, drawn: true, width: nil, wrap: nil, tab_width: 4, max_lines: nil, balance: false)
       raise ArgumentError, "max_lines must be a positive integer" unless max_lines.nil? || (max_lines.is_a?(Integer) && max_lines.positive?)
 
+      raise ArgumentError, "wrap must be :word, :break_word, :char, or nil, got #{wrap.inspect}" unless wrap.nil? || %i[word break_word char].include?(wrap.to_sym)
+
       words = width && %i[word break_word].include?(wrap&.to_sym)
       raws = text.to_s.split(/\r?\n/, -1)
       paragraphs = raws.map do |raw|

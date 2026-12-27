@@ -500,6 +500,11 @@ RSpec.describe Glyphic do
     end
   end
 
+  it "explains an unknown wrap" do
+    expect { Glyphic.default.measure("a", width: 9, wrap: :words) }.to raise_error(ArgumentError, "wrap must be :word, :break_word, :char, or nil, got :words")
+    expect(Glyphic.default.measure("abcd", width: 12, wrap: "char")).to eq([12, 2 * Glyphic.default.line_height])
+  end
+
   it "aligns text vertically in a box" do
     font = Glyphic.default
     _, text_height = font.measure("AB\nCD", line_spacing: 1.5)
