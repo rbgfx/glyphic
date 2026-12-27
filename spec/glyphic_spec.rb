@@ -860,6 +860,10 @@ RSpec.describe Glyphic do
       Open3.capture3(RbConfig.ruby, *libraries, File.expand_path("../exe/glyphic", __dir__), *arguments, stdin_data: input, binmode: true)
     end
 
+    it "prints its version" do
+      expect(glyphic("-v").first).to eq("#{Glyphic::VERSION}\n")
+    end
+
     it "draws columns" do
       Dir.mktmpdir do |directory|
         path = File.join(directory, "text.png")

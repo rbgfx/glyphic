@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Print the version with `glyphic -v` too, as the other commands of rbgfx do.
 - Explain an unknown `wrap:`, such as `:words`, which broke the text after any character.
 - Get the outlines of letters by drawing on a `Glyphic::Contours`, also as the data of an SVG path. `glyphic render "Ruby" -o logo.svg` writes them into an SVG file.
 - Draw Japanese and Chinese text in columns from top to bottom with `draw_vertical`, `measure_vertical`, `render_vertical`, and `glyphic render --vertical`. Commas, brackets, and long vowel signs take their vertical shapes, short numbers stay upright, and Latin words lie on their side.

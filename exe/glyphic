@@ -114,7 +114,7 @@ begin
   command = ARGV.shift
   case command
   when "help", "-h", "--help" then puts USAGE
-  when "--version" then puts Glyphic::VERSION
+  when "--version", "-v" then puts Glyphic::VERSION
   when "render"
     output = nil
     options = {}
