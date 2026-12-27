@@ -116,6 +116,7 @@ finds a font for it:
 ~~~sh
 glyphic fonts --for "見出し"
 glyphic render "見出し" --font "Hiragino Sans" --size 48 --color white --background "#1e3a8a" -o title.png
+glyphic render "春はあけぼの" --font "Hiragino Mincho ProN" --vertical -o spring.png
 echo "A long text that wraps" | glyphic render - --width 320 --align center -o text.png
 ~~~
 
@@ -280,6 +281,24 @@ chart.write("labels.png")
 
 <code>render</code> returns an image that is large enough for the turned text.
 Quarter turns copy the pixels of the glyphs, and other angles blend them.
+
+### Vertical text
+
+Draw Japanese and Chinese text in columns from top to bottom, which follow each other from
+right to left. The position is the top right corner, and <code>height:</code> breaks the columns:
+
+~~~ruby
+font = Glyphic.system_font("Hiragino Mincho ProN", "Noto Serif CJK JP", size: 32, antialias: true)
+image = Tessel::Image.new(240, 320, fill: "#ffffff")
+font.draw_vertical(image, 220, 20, "吾輩は猫である。名前はまだ無い。12月のRuby 4.0", height: 280, color: "#111827", line_spacing: 1.5)
+image.write("novel.png")
+~~~
+
+Commas, brackets, and long vowel signs take the shapes that the font has for vertical text. Numbers with one
+or two digits and marks such as <code>!?</code> stay upright, and Latin words lie on their side.
+<code>align:</code> is <code>:top</code>, <code>:middle</code>, or <code>:bottom</code>, and
+<code>outline:</code> works as in <code>draw</code>. <code>measure_vertical</code> returns the size, and
+<code>render_vertical</code> an image of it.
 
 ### Text in several languages
 

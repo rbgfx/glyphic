@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Draw Japanese and Chinese text in columns from top to bottom with `draw_vertical`, `measure_vertical`, `render_vertical`, and `glyphic render --vertical`. Commas, brackets, and long vowel signs take their vertical shapes, short numbers stay upright, and Latin words lie on their side.
 - Join the letters of Arabic, Persian, and Urdu, and draw them and Hebrew from right to left, also between words in other scripts. They appeared apart and in the opposite order.
 - Draw color emoji from fonts that store them as PNG images, such as Apple Color Emoji and Noto Color Emoji. Add one to a `Glyphic::Chain`. Flags, skin tones, and other emoji of several characters are joined. `Glyph#image` holds the colors.
 - Keep the file of a font only once in memory for all its sizes. 12 sizes of Apple Color Emoji took 2.4 GB.

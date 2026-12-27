@@ -13,6 +13,7 @@ require_relative "glyphic/latin"
 require_relative "glyphic/right_to_left"
 require_relative "glyphic/system_fonts"
 require_relative "glyphic/variations"
+require_relative "glyphic/vertical"
 
 module Glyphic
   class Error < StandardError; end
@@ -96,11 +97,14 @@ module Glyphic
       font.instance_variable_set(:@letter_spacing, pixels)
       font
     end
+
+    def letter_spacing = @letter_spacing || 0
   end
   private_constant :Spaceable
 
   class Font
     include Spaceable
+    include Vertical
 
     attr_reader :line_height, :ascent, :descent
 
@@ -270,6 +274,16 @@ module Glyphic
           @tables[tag] = @bytes.byteslice(offset, length)
         end
       end
+
+      # Reads an array that follows its length.
+      def offsets(data, position) = slice(data, position + 2, u16(data, position) * 2).unpack("n*")
+
+      # The glyphs that a table of an OpenType feature applies to.
+      def coverage(data, offset)
+        return offsets(data, offset + 2) if u16(data, offset) == 1
+
+        Array.new(u16(data, offset + 2)) { |index| slice(data, offset + 4 + index * 6, 4).unpack("n2") }.flat_map { |first, last| (first..last).to_a }
+      end
     end
 
     class Font < Glyphic::Font
@@ -327,6 +341,11 @@ module Glyphic
         glyph
       end
 
+      def vertical_glyph(character)
+        index = vertical_glyphs[index_of(character.codepoints.first)]
+        index ? (@vertical_cache ||= {})[index] ||= build_glyph(index) : super
+      end
+
       def kerning(left, right)
         return 0 unless @kern
         left_index = @cmap[left.to_s.codepoints.first]
@@ -337,6 +356,12 @@ module Glyphic
       private
 
       def index_of(codepoint) = @cmap[codepoint] || (EmojiSequences.glyph(codepoint) if @emoji_sequences)
+
+      def vertical_glyphs
+        @vertical_glyphs ||= @reader.tables.key?("GSUB") ? VerticalGlyphs.read(@reader) : {}
+      rescue UnsupportedError
+        @vertical_glyphs = {}
+      end
 
       # Without this data, a flag appears as two letters.
       def build_emoji_sequences
@@ -993,6 +1018,49 @@ module Glyphic
         end
         underline && cursor.round > x ? [[line_glyph(font, cursor.round - Integer(x)), Integer(x), top + thickness(font)], *placed] : placed
       end
+      paint(target, glyphs, turn, color: color, outline: outline, outline_width: outline_width)
+    end
+    private_class_method :draw_lines
+
+    # Each column is a line of the text. Characters stand in the middle of it, and words of other scripts lie on their side.
+    def draw_columns(font, target, x, y, text, color:, height:, align:, line_spacing:, outline: nil, outline_width: 1)
+      raise ArgumentError, "align must be :top, :middle, or :bottom" unless %i[top middle bottom].include?(align)
+
+      columns, face = VerticalFace.columns(text, font, height)
+      lengths = columns.map { |column| Layout.width(column, face) }
+      # The place of the baseline in the square of a Chinese or Japanese character.
+      ascent = (face.size * 0.88).round
+      glyphs = []
+      sideways = []
+      columns.each_with_index do |column, index|
+        middle = x - font.line_height / 2.0 - (font.line_height * line_spacing * index).round
+        space = (height || lengths.max) - lengths[index]
+        top = y + { top: 0, middle: space / 2, bottom: space }[align]
+        face.each_part(column) do |part, distance, turned|
+          start = (top + distance).round
+          next sideways << [part, (middle + face.size / 2.0).round - ascent, start] if turned
+
+          cursor = middle - (part.length > 1 ? Layout.width(part, font) : (font.vertical_glyph(part) || font.glyph(part)).advance) / 2.0
+          part.each_char do |character|
+            glyph = font.vertical_glyph(character)
+            # Commas and full stops stand at the top right, also in a font without a shape for that.
+            shift = glyph || !"、。，．".include?(character) ? 0 : (face.size * 0.6).round
+            glyph ||= font.glyph(character)
+            glyphs << [glyph, (cursor + glyph.bearing_x).round + shift, start + ascent - glyph.bearing_y - shift]
+            cursor += glyph.advance
+          end
+        end
+      end
+      # All outlines come first, so that none covers a neighbor.
+      edge = { color: outline, outline: outline, outline_width: outline_width } if outline
+      [edge, { color: color }].compact.each do |style|
+        paint(target, glyphs, nil, **style)
+        sideways.each { |part, left, top| draw_lines(font, target, [[part, left, 0]], top, pivot: [left, top], baseline: true, angle: 90, **style) }
+      end
+      target
+    end
+
+    def paint(target, glyphs, turn, color:, outline: nil, outline_width: 1)
       if outline
         raise ArgumentError, "outline_width must be a positive integer" unless outline_width.is_a?(Integer) && outline_width.positive?
 
@@ -1007,7 +1075,7 @@ module Glyphic
       images.each { |glyph, left, top| draw_image(target, glyph.image, left, top, Tessel::Color.pack(color).getbyte(3), turn) }
       target
     end
-    private_class_method :draw_lines
+    private_class_method :paint
 
     # Emoji keep their colors, and take only the opacity of the text.
     def draw_image(target, image, x, y, opacity, turn)
@@ -1157,6 +1225,7 @@ module Glyphic
 
   class Chain
     include Spaceable
+    include Vertical
 
     def initialize(*fonts)
       raise ArgumentError, "at least one font is required" if fonts.empty?
@@ -1178,6 +1247,10 @@ module Glyphic
 
     def glyph(character)
       @fonts.find { |font| font.glyph?(character) }&.glyph(character) || @fonts.first.glyph(character)
+    end
+
+    def vertical_glyph(character)
+      @fonts.find { |font| font.glyph?(character) }&.vertical_glyph(character)
     end
 
     # Only the first emoji font would find the glyphs again.

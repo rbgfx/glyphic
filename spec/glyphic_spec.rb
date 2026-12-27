@@ -855,6 +855,17 @@ RSpec.describe Glyphic do
       Open3.capture3(RbConfig.ruby, *libraries, File.expand_path("../exe/glyphic", __dir__), *arguments, stdin_data: input, binmode: true)
     end
 
+    it "draws columns" do
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "text.png")
+        output, error, status = glyphic("render", "ab", "-o", path, "--vertical", "--height", "100", "--padding", "0")
+        expect([output, error, status.exitstatus]).to eq(["#{path}\n", "", 0])
+        expect(Tessel.read(path)).to have_attributes(width: be < 40, height: be > 20)
+        expect(glyphic("render", "ab", "-o", path, "--vertical", "--width", "9")[1]).to include("--vertical takes --height")
+        expect(glyphic("render", "ab", "-o", path, "--height", "9")[1]).to include("--height needs --vertical")
+      end
+    end
+
     it "draws a text into an image" do
       Dir.mktmpdir do |directory|
         path = File.join(directory, "text.png")
@@ -1048,6 +1059,67 @@ RSpec.describe Glyphic do
       offset += data.bytesize
     end
     directory + tables.values.join
+  end
+
+  describe "vertical text" do
+    # Full-width squares with a hole for each side, so that a turned letter differs, and half-width ones for ASCII.
+    let(:font) do
+      block = ->(width, height, advance) { Glyphic::Glyph.new(width: width, height: height, bearing_x: 0, bearing_y: height, advance: advance, alpha: "\xFF".b * (width * height)) }
+      glyphs = "\u3042\u5B57\u3001".chars.to_h { |character| [character.ord, block.(character == "\u3001" ? 2 : 10, character == "\u3001" ? 2 : 8, 10)] }
+      glyphs.update((0x21..0x7E).to_h { |codepoint| [codepoint, block.(3, 6, 5)] })
+      Glyphic::Font.new(glyphs, line_height: 10, ascent: 9)
+    end
+
+    def rows(image) = Array.new(image.height) { |y| Array.new(image.width) { |x| image[x, y][3].positive? ? "#" : "." }.join }
+
+    def box(image)
+      rows = rows(image)
+      lines = rows.each_index.select { |y| rows[y].include?("#") }
+      columns = (0...image.width).select { |x| rows.any? { |row| row[x] == "#" } }
+      [columns.min, lines.min, columns.max, lines.max]
+    end
+
+    it "sets columns from right to left and breaks them at a height" do
+      expect(font.measure_vertical("\u3042\u3042\u3042\n\u5B57")).to eq([20, 30])
+      expect(font.measure_vertical("\u3042" * 5, height: 25)).to eq([30, 20])
+      expect(font.measure_vertical("\u3042\u3042\n\u3042", line_spacing: 1.5)).to eq([25, 20])
+      expect(font.measure_vertical("\u3042\u3042\u3001", height: 20)).to eq([20, 20])
+      expect(font.measure_vertical("")).to eq([0, 0])
+      image = Tessel::Image.new(40, 40)
+      font.draw_vertical(image, 40, 0, "\u3042\u3042\n\u5B57", height: 40, align: :bottom)
+      expect([image[35, 25][3], image[35, 5][3], image[25, 35][3], image[25, 25][3], image[15, 35][3]]).to eq([255, 0, 255, 0, 0])
+      expect { font.draw_vertical(image, 0, 0, "a", align: :left) }.to raise_error(ArgumentError, /:top, :middle, or :bottom/)
+    end
+
+    it "lays words on their side, and keeps short numbers and commas upright" do
+      # The top of a letter points to the right.
+      expect(box(font.render_vertical("ab"))).to eq([1, 0, 6, 7])
+      expect(font.measure_vertical("ab\u3042")).to eq([10, 20])
+      expect(font.measure_vertical("\u3042" "12" "\u3042")).to eq([10, 30])
+      expect(box(font.render_vertical("12"))).to eq([0, 3, 7, 8])
+      expect(font.measure_vertical("\u3042" "123" "\u3042!?")).to eq([10, 45])
+      expect(box(font.render_vertical("\u3001"))).to eq([6, 1, 7, 2])
+    end
+
+    it "spaces characters, and draws an outline below all of them" do
+      expect(font.with_letter_spacing(3).measure_vertical("\u3042\u3042")).to eq([10, 23])
+      image = font.render_vertical("\u3042a", padding: 1, color: "#ff0000", outline: "#0000ff")
+      expect(image.bytes.unpack("N*").tally).to match(0 => anything, 0xff0000ff => 80 + 18, 0x0000ffff => be > 40)
+    end
+
+    it "takes the shapes of the font for vertical text" do
+      bracket = [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 28, 0, 1, 0x300C, 0x300C, 1].pack("n2N6")
+      substitutions = { "a list" => [2, 8, 1, 2, 1, 1, 1], "a distance" => [1, 6, 1, 1, 1, 1], "nothing" => [1, 6, 1, 1, 1, 2] }
+      substitutions.each do |name, table|
+        gsub = [1, 0, 0, 10, 24, 1].pack("n6") + "vert" + [8, 0, 1, 0, 1, 4, 1, 0, 1, 8, *table].pack("n*")
+        font = load_ttf(size: 8, cmap: bracket, GSUB: gsub)
+        expect(font.vertical_glyph("\u300C").nil?).to eq(name == "nothing"), name
+        expect(load_ttf(size: 8, cmap: bracket, GSUB: gsub.byteslice(0..-3)).vertical_glyph("\u300C")).to be_nil
+      end
+      form = Glyphic::Font.new({ 0xFE41 => font.glyph("a") }, line_height: 10, ascent: 9)
+      expect(Glyphic::Chain.new(form).vertical_glyph("\u300C")).to be_nil
+      expect(form.vertical_glyph("\u300C")).to eq(font.glyph("a"))
+    end
   end
 
   describe "text from right to left" do

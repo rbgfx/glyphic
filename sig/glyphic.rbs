@@ -32,6 +32,10 @@ module Glyphic
     def with_letter_spacing: (Numeric pixels) -> self
     def draw: (untyped target, Integer x, Integer y, String text, ?color: untyped, ?baseline: bool, ?outline: untyped, ?outline_width: Integer, ?underline: bool, ?angle: Numeric, **untyped options) -> untyped
     def draw_text_box: (untyped target, x: Integer, y: Integer, width: Integer, text: String, ?color: untyped, ?align: Symbol, ?height: Integer?, ?valign: Symbol, ?wrap: Symbol?, ?line_spacing: Numeric, ?max_lines: Integer?, ?balance: bool, ?outline: untyped, ?outline_width: Integer, ?underline: bool, ?angle: Numeric, **untyped options) -> untyped
+    # Columns from top to bottom. The first one ends at the right edge x.
+    def draw_vertical: (untyped target, Integer x, Integer y, String text, ?color: untyped, ?height: Integer?, ?align: (:top | :middle | :bottom), ?line_spacing: Numeric, ?outline: untyped, ?outline_width: Integer) -> untyped
+    def measure_vertical: (String text, ?height: Integer?, ?line_spacing: Numeric) -> [Integer, Integer]
+    def render_vertical: (String text, ?color: untyped, ?padding: Integer, ?height: Integer?, ?align: (:top | :middle | :bottom), ?line_spacing: Numeric, ?outline: untyped, ?outline_width: Integer) -> untyped
     def render: (String text, ?color: untyped, ?padding: Integer, ?outline: untyped, ?outline_width: Integer, ?underline: bool, ?angle: Numeric, **untyped options) -> untyped
   end
 

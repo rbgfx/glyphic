@@ -72,28 +72,19 @@ module Glyphic
     # Maps the glyphs of each sequence to the glyph that replaces them.
     def read_ligatures(data)
       list = @reader.u16(data, 8)
-      offsets(data, list).flat_map { |lookup| offsets(data, list + lookup + 4).map { |table| [@reader.u16(data, list + lookup), list + lookup + table] } }.each_with_object({}) do |(type, table), ligatures|
+      @reader.offsets(data, list).flat_map { |lookup| @reader.offsets(data, list + lookup + 4).map { |table| [@reader.u16(data, list + lookup), list + lookup + table] } }.each_with_object({}) do |(type, table), ligatures|
         type, table = @reader.u16(data, table + 2), table + @reader.u32(data, table + 4) if type == EXTENSION
         next unless type == LIGATURES
 
-        firsts = covered(data, table + @reader.u16(data, table + 2))
-        offsets(data, table + 4).zip(firsts) do |set, first|
-          offsets(data, table + set).each do |ligature|
+        firsts = @reader.coverage(data, table + @reader.u16(data, table + 2))
+        @reader.offsets(data, table + 4).zip(firsts) do |set, first|
+          @reader.offsets(data, table + set).each do |ligature|
             glyph, length = @reader.slice(data, table + set + ligature, 4).unpack("n2")
             ligatures[[first, *@reader.slice(data, table + set + ligature + 4, (length - 1) * 2).unpack("n*")]] ||= glyph
           end
         end
       end
     end
-
-    def covered(data, offset)
-      return offsets(data, offset + 2) if @reader.u16(data, offset) == 1
-
-      Array.new(@reader.u16(data, offset + 2)) { |index| @reader.slice(data, offset + 4 + index * 6, 4).unpack("n2") }.flat_map { |first, last| (first..last).to_a }
-    end
-
-    # Reads an array that follows its length.
-    def offsets(data, position) = @reader.slice(data, position + 2, @reader.u16(data, position) * 2).unpack("n*")
   end
   private_constant :EmojiSequences
 end
