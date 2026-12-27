@@ -778,7 +778,7 @@ module Glyphic
     module_function
 
     def size(text, font, width:, wrap:, line_spacing:, max_lines: nil, balance: false)
-      lines = lines(text, font, width: width, wrap: wrap, max_lines: max_lines, balance: balance)
+      lines = paragraphs(text, font, width: width, wrap: wrap, max_lines: max_lines, balance: balance).flatten
       return [0, 0] if lines.empty?
 
       [lines.map { |line| width(line, font) }.max.ceil, (font.line_height * line_spacing * (lines.length - 1)).round + font.line_height]
@@ -798,7 +798,8 @@ module Glyphic
 
     def right_to_left?(text) = !text.ascii_only? && text.encoding == Encoding::UTF_8 && text.match?(RightToLeft::ANY)
 
-    def lines(text, font, **options) = paragraphs(text, font, **options).flatten
+    # The lines in the order in which they are read, so that they can be drawn as a text of their own.
+    def lines(text, font, **options) = paragraphs(text, font, drawn: false, **options).flatten
 
     # The positions of the characters in a line that can move to the right, and how far each moves on from the last.
     def stretch(line, font, width)
@@ -810,12 +811,13 @@ module Glyphic
       [positions, space.fdiv(positions.length)] if positions.any?
     end
 
-    # The lines of each paragraph. Text that is cut ends in a paragraph of one line.
-    def paragraphs(text, font, width: nil, wrap: nil, tab_width: 4, max_lines: nil, balance: false)
+    # The lines of each paragraph, from left to right as they are drawn. Text that is cut ends in a paragraph of one line.
+    def paragraphs(text, font, drawn: true, width: nil, wrap: nil, tab_width: 4, max_lines: nil, balance: false)
       raise ArgumentError, "max_lines must be a positive integer" unless max_lines.nil? || (max_lines.is_a?(Integer) && max_lines.positive?)
 
       words = width && %i[word break_word].include?(wrap&.to_sym)
-      paragraphs = text.to_s.split(/\r?\n/, -1).map do |raw|
+      raws = text.to_s.split(/\r?\n/, -1)
+      paragraphs = raws.map do |raw|
         expanded = visible(raw, font, words ? "" : "\u200B").gsub("\t", " " * tab_width)
         next [expanded] unless width && wrap
         next break_characters(expanded, font, width) unless words
@@ -828,13 +830,15 @@ module Glyphic
         fits = max_lines.nil? || paragraphs.sum { |_, wrapped| wrapped.length } <= max_lines
         paragraphs.map! { |chunks, wrapped| fits ? balance_chunks(chunks, wrapped, font, width) : wrapped }
       end
-      sides = paragraphs.flat_map { |lines| [RightToLeft.paragraph?(lines.join)] * lines.length } if right_to_left?(text.to_s)
+      sides = raws.zip(paragraphs).flat_map { |raw, lines| [RightToLeft.paragraph?(raw)] * lines.length } if right_to_left?(text.to_s)
       if max_lines && paragraphs.sum(&:length) > max_lines
         rest = max_lines - 1
         kept = paragraphs.map { |lines| lines.first(rest).tap { |first| rest -= first.length } }
         paragraphs = [*kept.reject(&:empty?), [shorten(paragraphs.flatten[max_lines - 1], font, width)]]
       end
-      sides ? paragraphs.map { |lines| lines.map { |line| RightToLeft.reorder(line, sides.shift) } } : paragraphs
+      return paragraphs unless sides
+
+      paragraphs.map { |lines| lines.map { |line| drawn ? RightToLeft.reorder(line, sides.shift) : RightToLeft.mark(line, sides.shift) } }
     end
 
     def wrap_chunks(chunks, font, width)
@@ -912,7 +916,7 @@ module Glyphic
 
     # Each line starts at x, ends there with align: :right, or has its middle there with :center.
     def draw(font, target, x, y, text, color:, align: :left, baseline: false, line_spacing: 1.0, **options)
-      lines = Layout.lines(text, font).each_with_index.map do |line, index|
+      lines = Layout.paragraphs(text, font).flatten.each_with_index.map do |line, index|
         [line, x + indent(align, -Layout.width(line, font)), (font.line_height * line_spacing * index).round]
       end
       draw_lines(font, target, lines, Integer(y), pivot: [x, y], color: color, baseline: baseline, **options)
@@ -928,7 +932,7 @@ module Glyphic
       top, bottom = rows.first.floor, rows.last.ceil
       image = Tessel::Image.new(right - left + padding * 2, bottom - top + padding * 2)
       x, y = padding - left, padding - top
-      lines = Layout.lines(text, font).each_with_index.map do |line, index|
+      lines = Layout.paragraphs(text, font).flatten.each_with_index.map do |line, index|
         [line, x + indent(align, width - Layout.width(line, font)), (font.line_height * line_spacing * index).round]
       end
       draw_lines(font, image, lines, y, pivot: [x, y], color: color, angle: angle, **options)

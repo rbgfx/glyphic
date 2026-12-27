@@ -315,7 +315,8 @@ image.write("hello.png")
 
 The font needs the characters for joined letters that Unicode calls Arabic Presentation
 Forms, as most of these fonts have. Letters stay apart in a font without them, such as Noto Nastaliq Urdu.
-Direction marks and embeddings in the text have no effect.
+A paragraph has the direction of its first letter, or of a direction mark such as <code>"\u200F"</code>
+in front of it. Marks elsewhere and embeddings have no effect.
 
 ### Emoji
 

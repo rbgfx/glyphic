@@ -1057,7 +1057,7 @@ RSpec.describe Glyphic do
       Glyphic::Font.new(glyphs, line_height: 10, ascent: 8)
     end
 
-    def drawn(text, **options) = Glyphic::Layout.lines(text, font, **options)
+    def drawn(text, **options) = Glyphic::Layout.paragraphs(text, font, **options).flatten
 
     it "joins Arabic letters by their place in the word" do
       expect(drawn("\u0628\u0628\u0628 \u0628")).to eq(["\uFE8F \uFE90\uFE92\uFE91"])
@@ -1086,6 +1086,13 @@ RSpec.describe Glyphic do
       expect(drawn("\u05D0\u05D0 ab \u05D1\u05D1", width: 30, wrap: :word)).to eq(["ab \u05D0\u05D0", "\u05D1\u05D1"])
       expect(drawn("\u05D0\u05D0\nab \u05D1!", max_lines: 2)).to eq(["\u05D0\u05D0", "ab \u05D1!"])
       expect(drawn("\u05D0\u05D0 ab. \u05D1\u05D1", width: 36, wrap: :word, max_lines: 1)).to eq(["...\u05D0\u05D0"])
+    end
+
+    it "draws lines that were broken before like the whole text" do
+      text = "\u05D0\u05D0 ab (\u0628\u0644\u0627) \u05D1\u05D1"
+      lines = Glyphic::Layout.lines(text, font, width: 36, wrap: :word)
+      expect(lines.map { |line| drawn(line) }).to eq(drawn(text, width: 36, wrap: :word).map { |line| [line] })
+      expect(drawn("\u200Fab \u05D0")).to eq(["\u05D0 ab"])
     end
 
     it "puts a vowel in the middle of its letter without moving the next one" do

@@ -4,7 +4,7 @@ module Glyphic
   # Joins Arabic letters, and puts the characters of each line in the order from left to right in which they are drawn.
   module RightToLeft
     LETTERS = '\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFE\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}'
-    ANY = /[#{LETTERS}]/
+    ANY = /[\u200F#{LETTERS}]/
     # A shadda and a vowel in one character are marks as well.
     SHADDA = { "\u064C" => "\uFC5E", "\u064D" => "\uFC5F", "\u064E" => "\uFC60", "\u064F" => "\uFC61", "\u0650" => "\uFC62" }.freeze
     MARK = /[\p{M}\uFC5E-\uFC63&&[#{LETTERS}]]/
@@ -21,7 +21,7 @@ module Glyphic
       [:neutral, /[\u0606\u0607\u060E\u060F\u06DE\u06E9\uFD3E-\uFD4F\uFDCF\uFDFD-\uFDFF]/],
       [:arabic, /[\u0608-\u085F\u0860-\u08FF\uFB50-\uFDFF\uFE70-\uFEFE\u{1EC70}-\u{1EEFF}&&[^\u07C0-\u085F]]/],
       [:right, ANY],
-      [:left, /[\p{L}\p{Nd}\p{Nl}\p{Mc}]/]
+      [:left, /[\u200E\p{L}\p{Nd}\p{Nl}\p{Mc}]/]
     ].freeze
     BRACKETS = %w[() [] {} «» ‹› <> ≤≥ （） ［］ ｛｝ ＜＞ 「」 『』 【】 〈〉 《》 〔〕 ⟨⟩].to_h(&:chars).freeze
     MIRRORED = BRACKETS.merge(BRACKETS.invert).freeze
@@ -39,6 +39,9 @@ module Glyphic
       end
       false
     end
+
+    # Keeps the direction of the paragraph for a line that starts with a letter of the other one.
+    def mark(line, right) = paragraph?(line) == right ? line : "#{right ? "\u200F" : "\u200E"}#{line}"
 
     # Unicode has a character for each shape of a letter. Most fonts with Arabic letters have them.
     def join(text, font)
