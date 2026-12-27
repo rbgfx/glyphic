@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Draw color emoji from fonts that store them as PNG images, such as Apple Color Emoji and Noto Color Emoji. Add one to a `Glyphic::Chain`. `Glyph#image` holds the colors.
 - Add the `glyphic` command. `glyphic render` draws a text into an image, and `glyphic fonts` lists the installed fonts.
 - Add `Glyphic.system_fonts` for the names of the installed fonts. With `text:` it returns only fonts that have all characters of the text.
 - Let the lines of a paragraph reach both edges of the box with `align: :justify` in `draw_text_box`.

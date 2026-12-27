@@ -14,14 +14,15 @@ if Encoding.default_external == Encoding::US_ASCII
 end
 
 USAGE = <<~TEXT
-  usage: glyphic render TEXT -o IMAGE [--font FONT] [--size N] [--color COLOR] [--background COLOR]
+  usage: glyphic render TEXT -o IMAGE [--font FONT]... [--size N] [--color COLOR] [--background COLOR]
                  [--width N] [--align left|center|right|justify] [--outline COLOR] [--padding N]
          glyphic fonts [PART] [--for TEXT]
 
   render draws a text, black on white by default. With - as TEXT, it reads the standard input, and
   with -o -, it writes a PNG to the standard output.
   --font takes a font file or the name of an installed font. Without it, render uses the built-in
-  pixel font, which has the letters of European languages.
+  pixel font, which has the letters of European languages. With several fonts, each character comes
+  from the first one that has it, so an emoji font can follow the one for the letters.
   --width wraps the text into lines of at most that many pixels, and --background "#00000000" is
   transparent.
   fonts lists the installed fonts whose name contains PART. --for lists only the fonts that have all
@@ -32,15 +33,16 @@ def warn_of_missing_characters(face, name, text)
   missing = text.scan(/[[:graph:]]/).uniq.reject { |character| face.glyph?(character) }.first(10)
   return if missing.empty?
 
-  warn "glyphic: #{name || "the built-in font"} has no #{missing.join(" ")}; list fonts that do with: glyphic fonts --for '#{missing.join}'"
+  warn "glyphic: #{name} has no #{missing.join(" ")}; list fonts that do with: glyphic fonts --for '#{missing.join}'"
 end
 
-def draw(text, font:, size:, color:, width:, align:, outline:)
-  face = font ? Glyphic.load(font, size: size, antialias: true) : Glyphic.default
-  warn_of_missing_characters(face, font, text)
+def draw(text, fonts:, size:, color:, width:, align:, outline:)
+  faces = fonts.map { |font| Glyphic.load(font, size: size, antialias: true) }
+  face = faces.length > 1 ? Glyphic::Chain.new(*faces) : faces.first || Glyphic.default
+  warn_of_missing_characters(face, fonts.empty? ? "the built-in font" : fonts.join(", "), text)
   # The built-in font has one size, so its pixels grow.
-  scale = font ? 1 : [(size / face.line_height.to_f).round, 1].max
-  edge = outline ? (font ? [size / 12, 1].max : 1) : 0
+  scale = fonts.any? ? 1 : [(size / face.line_height.to_f).round, 1].max
+  edge = outline ? (fonts.any? ? [size / 12, 1].max : 1) : 0
   style = { color: color, align: align }
   style.update(outline: outline, outline_width: edge) if outline
   if width
@@ -55,11 +57,11 @@ def draw(text, font:, size:, color:, width:, align:, outline:)
   scale > 1 ? layer.scale_nearest(layer.width * scale, layer.height * scale) : layer
 end
 
-def render(text, output, background: "#ffffff", padding: nil, size: 32, font: nil, color: "#000000", width: nil, align: :left, outline: nil)
+def render(text, output, background: "#ffffff", padding: nil, size: 32, fonts: [], color: "#000000", width: nil, align: :left, outline: nil)
   raise ArgumentError, "the text is empty" if text.strip.empty?
 
   padding ||= size / 2
-  layer = draw(text, font: font, size: size, color: color, width: width, align: align, outline: outline)
+  layer = draw(text, fonts: fonts, size: size, color: color, width: width, align: align, outline: outline)
   image = Tessel::Image.new(layer.width + padding * 2, layer.height + padding * 2, fill: background).blit(layer, padding, padding)
   return $stdout.binmode.write(Tessel::PNG.encode(image)) if output == "-"
 
@@ -77,7 +79,7 @@ begin
     options = {}
     OptionParser.new do |opts|
       opts.on("-o", "--output IMAGE") { |value| output = value }
-      opts.on("--font FONT") { |value| options[:font] = value }
+      opts.on("--font FONT") { |value| options[:fonts] = [*options[:fonts], value] }
       opts.on("--size N", Integer) { |value| options[:size] = value }
       opts.on("--color COLOR") { |value| options[:color] = value }
       opts.on("--background COLOR") { |value| options[:background] = value }

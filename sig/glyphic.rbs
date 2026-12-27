@@ -14,6 +14,8 @@ module Glyphic
     attr_reader width: Integer
     attr_reader height: Integer
     attr_reader alpha: String
+    # The colors of an emoji.
+    attr_reader image: untyped
     def outline: (Integer radius) -> Array[String]
   end
 

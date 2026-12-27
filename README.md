@@ -25,6 +25,7 @@ Glyphic loads BDF bitmap fonts and TrueType and OpenType outlines, measures UTF-
 - Pair kerning from GPOS and kern tables.
 - UTF-8 text measurement, wrapping, and text boxes.
 - Fallback chains for missing glyphs.
+- Color emoji from Apple Color Emoji and Noto Color Emoji.
 - Outlined text for photos and game screens.
 - Text at any angle.
 - Direct rendering into Tessel images.
@@ -297,8 +298,28 @@ image.write("caption.png")
 
 A character that no font in the chain has is drawn as the box that the first font
 has for missing characters. Ask <code>font.glyph?("한")</code> to find out before
-you draw. Glyphic does not draw color emoji or join the letters of Arabic and
-Indic scripts.
+you draw. Glyphic does not join the letters of Arabic and Indic scripts.
+
+### Emoji
+
+Add an emoji font to the end of the chain. Emoji keep their colors, and take only the
+opacity of the text:
+
+~~~ruby
+letters = Glyphic.system_font("Hiragino Sans", "Noto Sans CJK JP", size: 32, antialias: true)
+emoji = Glyphic.system_font("Apple Color Emoji", "Noto Color Emoji", size: 32)
+Glyphic::Chain.new(letters, emoji).render("完成しました🎉", color: "#111827").write("done.png")
+~~~
+
+On the command line, repeat <code>--font</code>:
+
+~~~sh
+glyphic render "完成しました🎉" --font "Hiragino Sans" --font "Apple Color Emoji" -o done.png
+~~~
+
+This works with fonts that store emoji as PNG images, and not with those that store
+colored outlines, such as Segoe UI Emoji. Emoji of several characters are not
+joined: skin tones are left out, a family appears as its members, and a flag as two letters.
 
 ## Development
 

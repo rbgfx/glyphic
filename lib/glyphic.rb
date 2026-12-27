@@ -4,6 +4,7 @@ require "tessel"
 
 require_relative "glyphic/version"
 require_relative "glyphic/cff"
+require_relative "glyphic/color_glyphs"
 require_relative "glyphic/gpos"
 require_relative "glyphic/latin"
 require_relative "glyphic/system_fonts"
@@ -19,7 +20,8 @@ module Glyphic
   end
   private_constant :Mask
 
-  Glyph = Struct.new(:advance, :bearing_x, :bearing_y, :width, :height, :alpha, :runs, keyword_init: true) do
+  # `image` holds the colors of an emoji, and `alpha` its shape.
+  Glyph = Struct.new(:advance, :bearing_x, :bearing_y, :width, :height, :alpha, :runs, :image, keyword_init: true) do
     def initialize(**attributes)
       super
       self.alpha = String(alpha || "").b.freeze
@@ -290,16 +292,17 @@ module Glyphic
         raise UnsupportedError, "invalid TrueType units per em" unless @units_per_em.between?(16, 16_384)
 
         @variations = Variations.new(reader, axes) if axes
+        @glyph_count = reader.u16(@maxp, 4)
+        @color_glyphs = ColorGlyphs.of(reader, @size, @glyph_count)
 
         if reader.tables.key?("CFF ") || reader.tables.key?("CFF2")
           @cff = CFF.new(reader, tolerance: 0.25 * @units_per_em / @size, variations: @variations)
           @advances = AdvanceVariations.new(reader, @variations) if @variations && reader.tables.key?("HVAR")
-        else
+        elsif @color_glyphs.nil? || reader.tables.key?("glyf")
           @loca = reader.tables.fetch("loca")
           @glyf = reader.tables.fetch("glyf")
           @loca_format = reader.i16(@head, 50)
         end
-        @glyph_count = reader.u16(@maxp, 4)
         @metric_count = reader.u16(@hhea, 34)
         @cmap = build_cmap(reader.tables.fetch("cmap"))
         @kern = build_kerning
@@ -422,6 +425,10 @@ module Glyphic
           @reader.u16(@hmtx, (@metric_count - 1) * 4)
         end
         scale = @size / @units_per_em
+        if @color_glyphs
+          color = @color_glyphs.find(index)
+          return color_glyph(color, (advance * scale).round) if color || (@cff.nil? && @glyf.nil?)
+        end
         points, end_points, x_min, y_min, x_max, y_max, _, placement = @cff ? cff_outline(index) : outline(index, [])
         placed_by, origin, growth = placement
         advance += growth if @variations
@@ -441,6 +448,15 @@ module Glyphic
         height = [(y_max - y_min) * scale, 1].max.ceil
         alpha = rasterize(points, end_points, x_min, y_min, x_max, y_max, width, height, scale)
         Glyph.new(advance: (advance * scale).round, bearing_x: (x_min * scale).floor, bearing_y: (y_max * scale).ceil, width: width, height: height, alpha: alpha)
+      end
+
+      # A font without outlines has no image for some characters, such as the space.
+      def color_glyph(color, advance)
+        return Glyph.new(advance: advance, bearing_x: 0, bearing_y: 0, width: 0, height: 0) unless color
+
+        image = color.image
+        alpha = image.bytes.unpack("x3C" * (image.width * image.height)).pack("C*")
+        Glyph.new(advance: advance, bearing_x: color.left, bearing_y: color.top, width: image.width, height: image.height, alpha: alpha, image: image)
       end
 
       # The left side bearing places an outline, which can be stored at another horizontal position.
@@ -778,9 +794,11 @@ module Glyphic
     WORD_BREAK = /(?<=[\s\u200B])|(?=\s)|(?<=[\p{L}\p{N}][-\/\u2010\u2013\u2014])(?=\p{L})|(?:(?<=#{IDEOGRAPHIC})|(?=#{IDEOGRAPHIC}))(?<![#{NO_LINE_END}])(?![#{NO_LINE_START}])/
     # Fonts have no shape for these characters, or a visible one that is not meant for the reader.
     INVISIBLE = /[\u00AD\u200C-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF\u{E0100}-\u{E01EF}]/
+    # Without the rules that join characters, a skin tone would be a square after the hand or face.
+    SKIN_TONE = /(?<=\p{Emoji_Modifier_Base})\p{Emoji_Modifier}/
     # Justified text gets wider between words, and beside Chinese and Japanese characters.
     STRETCH = /(?<=\s)(?=\S)|(?<=#{IDEOGRAPHIC})(?=\S)|(?<=\S)(?=#{IDEOGRAPHIC})/
-    private_constant :IDEOGRAPHIC, :NO_LINE_START, :NO_LINE_END, :WORD_BREAK, :INVISIBLE, :STRETCH
+    private_constant :IDEOGRAPHIC, :NO_LINE_START, :NO_LINE_END, :WORD_BREAK, :INVISIBLE, :SKIN_TONE, :STRETCH
 
     module_function
 
@@ -872,7 +890,7 @@ module Glyphic
     def visible(text, font, unwanted)
       return text if text.ascii_only? || text.encoding != Encoding::UTF_8
 
-      text.delete(unwanted).gsub(INVISIBLE, "").gsub(/\p{^M}\p{M}+/) do |cluster|
+      text.delete(unwanted).gsub(INVISIBLE, "").gsub(SKIN_TONE, "").gsub(/\p{^M}\p{M}+/) do |cluster|
         joined = cluster.unicode_normalize(:nfc)
         joined.each_char.all? { |character| font.glyph?(character) } ? joined : cluster
       end
@@ -989,14 +1007,46 @@ module Glyphic
 
         draw_merged(target, glyphs, outline, outline_width, turn)
       end
+      images, glyphs = glyphs.partition { |glyph, _, _| glyph.image }
       if turn
         draw_merged(target, glyphs, color, 0, turn)
       else
         glyphs.each { |glyph, left, top| draw_glyph(target, glyph, left, top, color) }
       end
+      images.each { |glyph, left, top| draw_image(target, glyph.image, left, top, Tessel::Color.pack(color).getbyte(3), turn) }
       target
     end
     private_class_method :draw_lines
+
+    # Emoji keep their colors, and take only the opacity of the text.
+    def draw_image(target, image, x, y, opacity, turn)
+      pixels = image.bytes.unpack("C*").each_slice(4)
+      if turn
+        # The colors of transparent pixels must not mix into their neighbors.
+        channels = pixels.map { |*color, alpha| [*color.map { |value| (value * alpha / 255.0).round }, alpha] }.transpose
+        turned = channels.map { |values| turn_mask(Mask.new(image.width, image.height, values.pack("C*")), x, y, turn, target) }
+        return unless turned.first
+
+        mask, x, y = turned.first
+        pixels = turned.map { |channel, _, _| channel.alpha.bytes }.transpose.map do |*color, alpha|
+          [*color.map { |value| alpha.zero? ? 0 : [value * 255 / alpha, 255].min }, alpha]
+        end
+        image = Tessel::Image.from_rgba(mask.width, mask.height, pixels.flatten.pack("C*"))
+      end
+      if opacity < 255
+        faded = pixels.flat_map { |*color, alpha| [*color, alpha * opacity / 255] }
+        image = Tessel::Image.from_rgba(image.width, image.height, faded.pack("C*"))
+      end
+      return target.blit(image, x, y) if target.is_a?(Tessel::Image)
+
+      image.height.times do |row|
+        image.width.times do |column|
+          color = image[column, row]
+          target.set_pixel(x + column, y + row, color) if color.last >= 128
+        end
+      end
+    end
+    private_class_method :draw_image
 
     # Fonts name their own thickness, but it is about this one.
     def thickness(font) = [(font.line_height / 18.0).round, 1].max

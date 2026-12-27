@@ -1035,6 +1035,82 @@ RSpec.describe Glyphic do
     directory + tables.values.join
   end
 
+  describe "color emoji" do
+    # The left half is red and the right half a translucent blue.
+    let(:picture) { Tessel::Image.from_rgba(8, 8, ([255, 0, 0, 255] * 4 + [0, 0, 255, 128] * 4).pack("C*") * 8) }
+    let(:png) { Tessel::PNG.encode(picture) }
+
+    def sbix(*glyphs, pixels: 8)
+      offsets = glyphs.each_with_object([4 + (glyphs.length + 1) * 4]) { |glyph, all| all << all.last + glyph.bytesize }
+      [1, 1, 1, 12].pack("n2N2") + [pixels, 72].pack("n2") + offsets.pack("N*") + glyphs.join
+    end
+
+    def apple(left, bottom, type, data) = [left, bottom].pack("s>2") + type + data
+
+    # One strike of 8 pixels with one table for glyph 1.
+    def google(index_format, image_format, index, data)
+      strike = [56, 0, 1, 0].pack("N4") + "\0".b * 24 + [1, 1, 8, 8, 32, 1].pack("n2C4")
+      { CBLC: [3, 0, 1].pack("n2N") + strike + [1, 1, 8, index_format, image_format, 4].pack("n2Nn2N") + index, CBDT: [3, 0].pack("n2") + data }
+    end
+
+    it "draws the images of an sbix table in the size of the font" do
+      font = load_ttf(size: 4, sbix: sbix("", apple(2, -2, "png ", png), apple(0, 0, "dupe", [1].pack("n"))))
+      glyph = font.glyph("A")
+      expect(glyph.to_h.slice(:advance, :bearing_x, :bearing_y, :width, :height)).to eq(advance: 4, bearing_x: 1, bearing_y: 3, width: 4, height: 4)
+      expect(glyph.alpha).to eq([255, 255, 128, 128].pack("C*") * 4)
+      expect(font.glyph("B").image.bytes).to eq(glyph.image.bytes)
+
+      image = font.draw(Tessel::Image.new(8, 8, fill: "#ffffff"), 0, 0, "A", color: "#00ff00")
+      expect([image[1, 1], image[4, 4], image[0, 1], image[5, 1]]).to eq([[255, 0, 0, 255], [127, 127, 255, 255], [255] * 4, [255] * 4])
+      expect(font.render("A", color: "#00ff0080").bytes.unpack("C*").each_slice(4).to_a).to include([255, 0, 0, 128])
+    end
+
+    it "sets images without a position a little below the baseline, as macOS does" do
+      font = load_ttf(size: 8, sbix: sbix("", apple(0, 0, "png ", png), ""))
+      expect(font.glyph("A").bearing_y).to eq(7)
+      expect(font.glyph("B").image).to be_nil
+    end
+
+    it "turns and outlines emoji" do
+      font = load_ttf(size: 8, sbix: sbix("", apple(0, 0, "png ", png), ""))
+      turned = font.render("A", angle: 90).crop(1, 0, 7, 8)
+      expect([turned[3, 0], turned[3, 7]]).to eq([[255, 0, 0, 255], [0, 0, 255, 128]])
+      outlined = font.draw(Tessel::Image.new(12, 12), 2, 2, "A", outline: "#00ff00")
+      expect([outlined[1, 5], outlined[2, 5]]).to eq([[0, 255, 0, 255], [255, 0, 0, 255]])
+    end
+
+    it "draws the images of a CBDT table without outlines" do
+      small = [8, 8, 1, 6, 8].pack("C2c2C")
+      big = small + "\0" * 3
+      image = [png.bytesize].pack("N") + png
+      size = image.bytesize + 5
+      {
+        [1, 17] => [[0, size].pack("N2"), small + image],
+        [3, 17] => [[0, size].pack("n2"), small + image],
+        [1, 18] => [[0, size + 3].pack("N2"), big + image],
+        [4, 17] => [[1, 1, 0, 2, size].pack("Nn4"), small + image],
+        [2, 19] => [[size - 5].pack("N") + big, image],
+        [5, 19] => [[size - 5].pack("N") + big + [1, 1].pack("Nn"), image]
+      }.each do |(index_format, image_format), (index, data)|
+        font = load_ttf(size: 8, glyf: nil, loca: nil, **google(index_format, image_format, index, data))
+        expect(font.glyph("A").to_h.slice(:bearing_x, :bearing_y)).to eq(bearing_x: 1, bearing_y: 6)
+        expect(font.glyph("A").image.bytes).to eq(picture.bytes)
+        expect(font.glyph("B").to_h.slice(:advance, :width, :image)).to eq(advance: 8, width: 0, image: nil)
+      end
+    end
+
+    it "leaves out skin tones, which it cannot join to the emoji" do
+      font = load_ttf(size: 8)
+      expect(font.text_width("\u{1F44D}\u{1F3FD}")).to eq(font.text_width("\u{1F44D}"))
+    end
+
+    it "rejects damaged images" do
+      ["png ", "dupe"].each { |type| expect { load_ttf(size: 8, sbix: sbix("", apple(0, 0, type, "x"), "")).glyph("A") }.to raise_error(Glyphic::UnsupportedError) }
+      expect { load_ttf(size: 8, sbix: sbix("", apple(0, 0, "png ", png.byteslice(0, 40)), "")).glyph("A") }.to raise_error(Glyphic::UnsupportedError, /image/)
+      expect { load_ttf(sbix: [1, 1, 0].pack("n2N")) }.to raise_error(Glyphic::UnsupportedError, /no color images/)
+    end
+  end
+
   it "adds space between characters when it measures, wraps, and draws" do
     [Glyphic.default, Glyphic::Chain.new(Glyphic.default)].each do |font|
       wide = font.with_letter_spacing(3)
