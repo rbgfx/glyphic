@@ -298,7 +298,24 @@ image.write("caption.png")
 
 A character that no font in the chain has is drawn as the box that the first font
 has for missing characters. Ask <code>font.glyph?("한")</code> to find out before
-you draw. Glyphic does not join the letters of Arabic and Indic scripts.
+you draw. Glyphic does not join the letters of Indic scripts.
+
+### Arabic, Persian, Urdu, and Hebrew
+
+Glyphic joins the letters of Arabic, Persian, and Urdu, and draws them and Hebrew from right to left.
+Numbers and words in other scripts between them keep their direction. Align the text at
+the right yourself:
+
+~~~ruby
+font = Glyphic.system_font("Arial", "Geeza Pro", "DejaVu Sans", size: 32, antialias: true)
+image = Tessel::Image.new(400, 60, fill: "#ffffff")
+font.draw_text_box(image, x: 10, y: 10, width: 380, text: "مرحبا بالعالم (Ruby 4)", color: "#111827", align: :right)
+image.write("hello.png")
+~~~
+
+The font needs the characters for joined letters that Unicode calls Arabic Presentation
+Forms, as most of these fonts have. Letters stay apart in a font without them, such as Noto Nastaliq Urdu.
+Direction marks and embeddings in the text have no effect.
 
 ### Emoji
 

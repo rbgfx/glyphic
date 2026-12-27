@@ -1050,6 +1050,52 @@ RSpec.describe Glyphic do
     directory + tables.values.join
   end
 
+  describe "text from right to left" do
+    let(:font) do
+      codepoints = [*0x20..0x7E, *0x5D0..0x5EA, *0x5B0..0x5BC, *0x600..0x6FF, *0xFB50..0xFBFF, *0xFC5E..0xFC62, *0xFE80..0xFEFC]
+      glyphs = codepoints.to_h { |codepoint| [codepoint, Glyphic::Glyph.new(width: 4, height: 1, bearing_x: 0, bearing_y: 1, advance: 6, alpha: "\xFF".b * 4)] }
+      Glyphic::Font.new(glyphs, line_height: 10, ascent: 8)
+    end
+
+    def drawn(text, **options) = Glyphic::Layout.lines(text, font, **options)
+
+    it "joins Arabic letters by their place in the word" do
+      expect(drawn("\u0628\u0628\u0628 \u0628")).to eq(["\uFE8F \uFE90\uFE92\uFE91"])
+      # Alef and hamza do not join the next letter, and nothing joins hamza.
+      expect(drawn("\u0628\u0627\u0628\u0621")).to eq(["\uFE80\uFE8F\uFE8E\uFE91"])
+      # Persian writes the parts of a word apart with a character that has no width.
+      expect(drawn("\u0645\u06CC\u200C\u062E")).to eq(["\uFEA5\uFBFD\uFEE3"])
+      # Lam and alef are one letter, and a shadda takes its vowel.
+      expect(drawn("\u0628\u0644\u0627")).to eq(["\uFEFC\uFE91"])
+      expect(drawn("\u0628\u064E\u0651")).to eq(["\uFE8F\uFC60"])
+    end
+
+    it "keeps letters without a joined shape in the font" do
+      plain = Glyphic::Font.new({ 0x628 => font.glyph("\u0628") }, line_height: 10, ascent: 8)
+      expect(Glyphic::Layout.lines("\u0628\u0628", plain)).to eq(["\u0628\u0628"])
+    end
+
+    it "keeps numbers and words in other scripts in their direction" do
+      expect(drawn("\u05D0\u05D1 12 (ab c) \u05D2")).to eq(["\u05D2 (ab c) 12 \u05D1\u05D0"])
+      expect(drawn("ab \u05D0\u05D1, \u05D2 (x)")).to eq(["ab \u05D2 ,\u05D1\u05D0 (x)"])
+      expect(drawn("ab \u05D0 12.5%")).to eq(["ab 12.5% \u05D0"])
+      expect(drawn("plain (text) 1, 2")).to eq(["plain (text) 1, 2"])
+    end
+
+    it "breaks lines before it turns them, by the direction of the paragraph" do
+      expect(drawn("\u05D0\u05D0 ab \u05D1\u05D1", width: 30, wrap: :word)).to eq(["ab \u05D0\u05D0", "\u05D1\u05D1"])
+      expect(drawn("\u05D0\u05D0\nab \u05D1!", max_lines: 2)).to eq(["\u05D0\u05D0", "ab \u05D1!"])
+      expect(drawn("\u05D0\u05D0 ab. \u05D1\u05D1", width: 36, wrap: :word, max_lines: 1)).to eq(["...\u05D0\u05D0"])
+    end
+
+    it "puts a vowel in the middle of its letter without moving the next one" do
+      image = Tessel::Image.new(20, 10)
+      font.draw(image, 0, 0, "\u05D0\u05B8\u05D1")
+      expect(font.text_width("\u05D0\u05B8\u05D1")).to eq(12)
+      expect((0...20).select { |x| image[x, 7][3].positive? }).to eq([0, 1, 2, 3, 6, 7, 8, 9])
+    end
+  end
+
   describe "color emoji" do
     # The left half is red and the right half a translucent blue.
     let(:picture) { Tessel::Image.from_rgba(8, 8, ([255, 0, 0, 255] * 4 + [0, 0, 255, 128] * 4).pack("C*") * 8) }

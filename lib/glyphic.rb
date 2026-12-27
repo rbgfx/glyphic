@@ -10,6 +10,7 @@ require_relative "glyphic/color_glyphs"
 require_relative "glyphic/emoji_sequences"
 require_relative "glyphic/gpos"
 require_relative "glyphic/latin"
+require_relative "glyphic/right_to_left"
 require_relative "glyphic/system_fonts"
 require_relative "glyphic/variations"
 
@@ -785,12 +786,17 @@ module Glyphic
 
     def width(text, font)
       previous = nil
+      marks = right_to_left?(text)
       text.each_char.sum do |character|
+        next 0 if marks && character.match?(RightToLeft::MARK)
+
         advance = font.glyph(character).advance + (previous ? font.kerning(previous, character) : 0)
         previous = character
         advance
       end
     end
+
+    def right_to_left?(text) = !text.ascii_only? && text.encoding == Encoding::UTF_8 && text.match?(RightToLeft::ANY)
 
     def lines(text, font, **options) = paragraphs(text, font, **options).flatten
 
@@ -822,11 +828,13 @@ module Glyphic
         fits = max_lines.nil? || paragraphs.sum { |_, wrapped| wrapped.length } <= max_lines
         paragraphs.map! { |chunks, wrapped| fits ? balance_chunks(chunks, wrapped, font, width) : wrapped }
       end
-      return paragraphs unless max_lines && paragraphs.sum(&:length) > max_lines
-
-      rest = max_lines - 1
-      kept = paragraphs.map { |lines| lines.first(rest).tap { |first| rest -= first.length } }
-      [*kept.reject(&:empty?), [shorten(paragraphs.flatten[max_lines - 1], font, width)]]
+      sides = paragraphs.flat_map { |lines| [RightToLeft.paragraph?(lines.join)] * lines.length } if right_to_left?(text.to_s)
+      if max_lines && paragraphs.sum(&:length) > max_lines
+        rest = max_lines - 1
+        kept = paragraphs.map { |lines| lines.first(rest).tap { |first| rest -= first.length } }
+        paragraphs = [*kept.reject(&:empty?), [shorten(paragraphs.flatten[max_lines - 1], font, width)]]
+      end
+      sides ? paragraphs.map { |lines| lines.map { |line| RightToLeft.reorder(line, sides.shift) } } : paragraphs
     end
 
     def wrap_chunks(chunks, font, width)
@@ -864,7 +872,7 @@ module Glyphic
     def visible(text, font, unwanted)
       return text if text.ascii_only? || text.encoding != Encoding::UTF_8
 
-      font.join_emoji(text.delete(unwanted)).gsub(INVISIBLE, "").gsub(SKIN_TONE, "").gsub(/\p{^M}\p{M}+/) do |cluster|
+      RightToLeft.join(font.join_emoji(text.delete(unwanted)), font).gsub(INVISIBLE, "").gsub(SKIN_TONE, "").gsub(/\p{^M}\p{M}+/) do |cluster|
         joined = cluster.unicode_normalize(:nfc)
         joined.each_char.all? { |character| font.glyph?(character) } ? joined : cluster
       end
@@ -964,14 +972,19 @@ module Glyphic
       glyphs = lines.flat_map do |line, x, line_y, stretched, gap|
         cursor = Integer(x)
         top = Integer(y + line_y) + (baseline ? 0 : font.ascent)
-        previous = nil
+        previous = base = nil
+        marks = Layout.right_to_left?(line)
         placed = line.each_char.with_index.map do |character, index|
           glyph = font.glyph(character)
+          # A vowel or another mark goes to the middle of its letter.
+          next [glyph, base[0] + (base[1] - glyph.width) / 2, top - glyph.bearing_y] if marks && base && character.match?(RightToLeft::MARK)
+
           cursor += font.kerning(previous, character) if previous
           cursor += gap if stretched&.include?(index)
           left = (cursor + glyph.bearing_x).round
           cursor += glyph.advance
           previous = character
+          base = [left, glyph.width]
           [glyph, left, top - glyph.bearing_y]
         end
         underline && cursor.round > x ? [[line_glyph(font, cursor.round - Integer(x)), Integer(x), top + thickness(font)], *placed] : placed

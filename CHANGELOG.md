@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Join the letters of Arabic, Persian, and Urdu, and draw them and Hebrew from right to left, also between words in other scripts. They appeared apart and in the opposite order.
 - Draw color emoji from fonts that store them as PNG images, such as Apple Color Emoji and Noto Color Emoji. Add one to a `Glyphic::Chain`. Flags, skin tones, and other emoji of several characters are joined. `Glyph#image` holds the colors.
 - Keep the file of a font only once in memory for all its sizes. 12 sizes of Apple Color Emoji took 2.4 GB.
 - Load a `Glyphic::Chain` with `Glyphic.load(["Hiragino Sans", "Apple Color Emoji"], size: 32)`.
