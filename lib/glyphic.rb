@@ -736,14 +736,14 @@ module Glyphic
     def reader(path, index)
       stat = File.stat(path)
       key = [File.expand_path(path), stat.mtime, stat.size, index]
-      @readers ||= {}
-      @readers.delete_if { |_, reference| !reference.weakref_alive? }
+      # Other threads can load fonts at the same time, so that no hash changes here.
+      @readers = (@readers || {}).select { |_, reference| reference.weakref_alive? }
       shared = @readers[key]
       return shared.__getobj__ if shared
 
       bytes = File.binread(path)
       directory = bytes.start_with?("ttcf") ? collection_directory(bytes, index) : 0
-      Reader.new(bytes, directory).tap { |reader| @readers[key] = WeakRef.new(reader) }
+      Reader.new(bytes, directory).tap { |reader| @readers = @readers.merge(key => WeakRef.new(reader)) }
     rescue WeakRef::RefError
       retry
     end
