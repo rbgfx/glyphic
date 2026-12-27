@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.8.0] - 2026-12-28
 
 - Print the version with `glyphic -v` too, as the other commands of rbgfx do.
 - Explain an unknown `wrap:`, such as `:words`, which broke the text after any character.
