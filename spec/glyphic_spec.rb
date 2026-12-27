@@ -103,6 +103,21 @@ RSpec.describe Glyphic do
     end
   end
 
+  it "reads a font file again only after it changed" do
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "font.ttf")
+      File.binwrite(path, ttf)
+      allow(File).to receive(:binread).and_call_original
+      fonts = [8, 16].map { |size| Glyphic.load(path, size: size) }
+      expect(fonts.map { |font| font.text_width("A") }).to eq([8, 16])
+      expect(File).to have_received(:binread).with(path).once
+
+      File.binwrite(path, ttf(hmtx: [512, 0].pack("n2") * 3, name: "longer"))
+      expect(Glyphic.load(path, size: 16).text_width("A")).to eq(8)
+      expect(fonts.last.text_width("A")).to eq(16)
+    end
+  end
+
   it "rejects empty required TrueType tables" do
     tags = %w[head hhea maxp hmtx loca glyf cmap]
     offset = 12 + tags.length * 16

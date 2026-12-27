@@ -1,9 +1,11 @@
 # frozen_string_literal: true
 
 require "tessel"
+require "weakref"
 
 require_relative "glyphic/version"
 require_relative "glyphic/cff"
+require_relative "glyphic/character_map"
 require_relative "glyphic/color_glyphs"
 require_relative "glyphic/emoji_sequences"
 require_relative "glyphic/gpos"
@@ -248,6 +250,8 @@ module Glyphic
     module_function
 
     class Reader
+      include Slices
+
       attr_reader :bytes, :tables
 
       def initialize(bytes, directory = 0)
@@ -265,17 +269,6 @@ module Glyphic
           @tables[tag] = @bytes.byteslice(offset, length)
         end
       end
-
-      def slice(data, offset, length)
-        part = data&.byteslice(offset, length) if offset >= 0 && length >= 0
-        raise UnsupportedError, "invalid TrueType table data" unless part && part.bytesize == length
-
-        part
-      end
-
-      def u16(data, offset) = slice(data, offset, 2).unpack1("n")
-      def i16(data, offset) = slice(data, offset, 2).unpack1("s>")
-      def u32(data, offset) = slice(data, offset, 4).unpack1("N")
     end
 
     class Font < Glyphic::Font
@@ -308,7 +301,7 @@ module Glyphic
           @loca_format = reader.i16(@head, 50)
         end
         @metric_count = reader.u16(@hhea, 34)
-        @cmap = build_cmap(reader.tables.fetch("cmap"))
+        @cmap = CharacterMap.new(reader.tables.fetch("cmap"), @glyph_count).to_h
         @emoji_sequences = build_emoji_sequences if @color_glyphs
         @kern = build_kerning
         ascent = reader.i16(@hhea, 4) * @size / @units_per_em
@@ -343,18 +336,6 @@ module Glyphic
       private
 
       def index_of(codepoint) = @cmap[codepoint] || (EmojiSequences.glyph(codepoint) if @emoji_sequences)
-
-      def build_cmap(data)
-        records = @reader.u16(data, 2).times.map do |index|
-          platform, encoding, offset = @reader.slice(data, 4 + index * 8, 8).unpack("n2N")
-          [platform, encoding, offset]
-        end
-        selected = records.sort_by { |platform, encoding, _| platform == 3 && encoding == 10 ? 0 : platform == 3 && encoding == 1 ? 1 : platform.zero? ? 2 : 3 }.find { |_, _, offset| [4, 12].include?(@reader.u16(data, offset)) }
-        return {} unless selected
-        format = @reader.u16(data, selected[2])
-        subtable = @reader.slice(data, selected[2], data.bytesize - selected[2])
-        format == 12 ? cmap12(subtable) : cmap4(subtable)
-      end
 
       # Without this data, a flag appears as two letters.
       def build_emoji_sequences
@@ -394,44 +375,6 @@ module Glyphic
           offset += length
         end
         pairs
-      end
-
-      def cmap12(data)
-        result = {}
-        next_code = 0
-        @reader.u32(data, 12).times do |index|
-          start_code, end_code, start_glyph = @reader.slice(data, 16 + index * 12, 12).unpack("N3")
-          last = [end_code, 0x10ffff, start_code + @glyph_count - start_glyph - 1].min
-          ([start_code, next_code].max..last).each { |code| result[code] = start_glyph + code - start_code }
-          next_code = [next_code, last + 1].max
-        end
-        result
-      end
-
-      def cmap4(data)
-        segments = @reader.u16(data, 6) / 2
-        end_codes = @reader.slice(data, 14, segments * 2).unpack("n*")
-        start_offset = 16 + segments * 2
-        start_codes = @reader.slice(data, start_offset, segments * 2).unpack("n*")
-        delta_offset = start_offset + segments * 2
-        deltas = @reader.slice(data, delta_offset, segments * 2).unpack("s>*")
-        range_offset = delta_offset + segments * 2
-        offsets = @reader.slice(data, range_offset, segments * 2).unpack("n*")
-        result = {}
-        end_codes.each_index do |segment|
-          (start_codes[segment]..end_codes[segment]).each do |code|
-            next if code == 0xffff
-            glyph = if offsets[segment].zero?
-              (code + deltas[segment]) & 0xffff
-            else
-              address = range_offset + segment * 2 + offsets[segment] + (code - start_codes[segment]) * 2
-              value = @reader.u16(data, address)
-              value.zero? ? 0 : (value + deltas[segment]) & 0xffff
-            end
-            result[code] = glyph if glyph.positive?
-          end
-        end
-        result
       end
 
       def build_glyph(index)
@@ -784,12 +727,27 @@ module Glyphic
     end
 
     def load(path, size: 16, antialias: false, index: 0, axes: nil)
-      bytes = File.binread(path)
-      directory = bytes.start_with?("ttcf") ? collection_directory(bytes, index) : 0
-      Font.new(Reader.new(bytes, directory), size, antialias: antialias, axes: axes)
+      Font.new(reader(path, index), size, antialias: antialias, axes: axes)
     rescue KeyError => error
       raise UnsupportedError, "TrueType font is missing required table: #{error.message}"
     end
+
+    # The sizes of a font share its file, which can have hundreds of megabytes, for as long as one of them is in use.
+    def reader(path, index)
+      stat = File.stat(path)
+      key = [File.expand_path(path), stat.mtime, stat.size, index]
+      @readers ||= {}
+      @readers.delete_if { |_, reference| !reference.weakref_alive? }
+      shared = @readers[key]
+      return shared.__getobj__ if shared
+
+      bytes = File.binread(path)
+      directory = bytes.start_with?("ttcf") ? collection_directory(bytes, index) : 0
+      Reader.new(bytes, directory).tap { |reader| @readers[key] = WeakRef.new(reader) }
+    rescue WeakRef::RefError
+      retry
+    end
+    private_class_method :reader
 
     def collection_directory(bytes, index)
       count = bytes.byteslice(8, 4).to_s.unpack1("N")
@@ -1278,12 +1236,7 @@ module Glyphic
     # The names of fonts that a system keeps for itself start with a period, and some fonts have a ? for each letter.
     faces = SystemFonts.faces.reject { |face| face.title.to_s.match?(/\A(?:\.|\?*\z)/) }
     if characters.any?
-      faces = faces.select do |face|
-        font = load(face.path, index: face.index)
-        characters.all? { |character| font.glyph?(character) }
-      rescue UnsupportedError, SystemCallError
-        false
-      end
+      faces = faces.select { |face| SystemFonts.characters?(face, characters.map(&:ord)) }
     end
     faces.map(&:title).uniq.sort
   end

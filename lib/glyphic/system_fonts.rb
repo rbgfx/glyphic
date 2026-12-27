@@ -13,7 +13,8 @@ module Glyphic
 
     # `distance` is smaller for a style that is closer to the regular one. `styles` maps the full name of each named style
     # of a variable font to its position on the axes. `title` is the full name to show, and the others are in small letters.
-    Face = Struct.new(:path, :index, :families, :full_names, :distance, :styles, :title)
+    # `offset` is the position of the list of tables.
+    Face = Struct.new(:path, :index, :families, :full_names, :distance, :styles, :title, :offset)
     private_constant :Face
 
     module_function
@@ -37,6 +38,18 @@ module Glyphic
       end
     end
 
+    # Reads only the character map, because a file can have hundreds of megabytes.
+    def characters?(face, codepoints)
+      File.open(face.path, "rb") do |io|
+        tables = read_tables(io, face.offset)
+        glyph_count = read(io, tables.fetch("maxp").first + 4, 2).unpack1("n")
+        map = CharacterMap.new(read(io, *tables.fetch("cmap")), glyph_count).to_h
+        codepoints.all? { |codepoint| map.key?(codepoint) }
+      end
+    rescue KeyError, UnsupportedError, SystemCallError
+      false
+    end
+
     # A damaged or unreadable file must not hide the other fonts.
     def read_faces(path)
       File.open(path, "rb") do |io|
@@ -50,8 +63,7 @@ module Glyphic
     private_class_method :read_faces
 
     def read_face(io, offset, path, index)
-      count = read(io, offset + 4, 2).unpack1("n")
-      tables = read(io, offset + 12, count * 16).unpack("a4x4N2" * count).each_slice(3).to_h { |tag, *range| [tag, range] }
+      tables = read_tables(io, offset)
       raise UnsupportedError, "font has no name or no outlines" unless tables.key?("name") && tables.key?("head")
 
       styles = tables.key?("fvar") ? read_styles(io, tables["fvar"].first) : []
@@ -63,9 +75,16 @@ module Glyphic
       names = names.transform_values { |values| values.map(&:downcase) }.tap { |all| all.default = [] }
       families = names.values_at(*FAMILY).flatten
       styles = styles.flat_map { |id, axes| families.product(names[id]).map { |full_name| [full_name.join(" "), axes] } }.to_h
-      Face.new(path, index, families, names.values_at(*FULL_NAME).flatten, distance, styles, title)
+      Face.new(path, index, families, names.values_at(*FULL_NAME).flatten, distance, styles, title, offset)
     end
     private_class_method :read_face
+
+    # Maps the names of the tables to their positions and lengths.
+    def read_tables(io, offset)
+      count = read(io, offset + 4, 2).unpack1("n")
+      read(io, offset + 12, count * 16).unpack("a4x4N2" * count).each_slice(3).to_h { |tag, *range| [tag, range] }
+    end
+    private_class_method :read_tables
 
     # Returns the name identifier and the axis values of each named style in an "fvar" table.
     def read_styles(io, table)
