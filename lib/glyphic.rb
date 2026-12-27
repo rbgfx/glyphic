@@ -5,6 +5,7 @@ require "tessel"
 require_relative "glyphic/version"
 require_relative "glyphic/cff"
 require_relative "glyphic/color_glyphs"
+require_relative "glyphic/emoji_sequences"
 require_relative "glyphic/gpos"
 require_relative "glyphic/latin"
 require_relative "glyphic/system_fonts"
@@ -133,6 +134,9 @@ module Glyphic
     def kerning(_left, _right)
       0
     end
+
+    # Replaces each emoji of several characters with one that stands for its glyph.
+    def join_emoji(text) = text
 
     def draw(target, x, y, text, color: [255, 255, 255, 255], baseline: false, **options)
       Renderer.draw(self, target, x, y, text, color: color, baseline: baseline, **options)
@@ -305,6 +309,7 @@ module Glyphic
         end
         @metric_count = reader.u16(@hhea, 34)
         @cmap = build_cmap(reader.tables.fetch("cmap"))
+        @emoji_sequences = build_emoji_sequences if @color_glyphs
         @kern = build_kerning
         ascent = reader.i16(@hhea, 4) * @size / @units_per_em
         descent = -reader.i16(@hhea, 6) * @size / @units_per_em
@@ -312,12 +317,14 @@ module Glyphic
       end
 
       def glyph?(character)
-        @cmap.key?(character.to_s.codepoints.first)
+        !index_of(character.to_s.codepoints.first).nil?
       end
+
+      def join_emoji(text) = @emoji_sequences ? @emoji_sequences.join(text) : text
 
       def glyph(character)
         codepoint = character.to_s.codepoints.first
-        index = @cmap[codepoint]
+        index = index_of(codepoint)
         return super if index.nil? && character.to_s.match?(/\A(?:[[:space:]]|[[:cntrl:]])/)
         @glyph_cache ||= {}
         glyph = @glyph_cache.delete(codepoint) || build_glyph(index || 0)
@@ -335,6 +342,8 @@ module Glyphic
 
       private
 
+      def index_of(codepoint) = @cmap[codepoint] || (EmojiSequences.glyph(codepoint) if @emoji_sequences)
+
       def build_cmap(data)
         records = @reader.u16(data, 2).times.map do |index|
           platform, encoding, offset = @reader.slice(data, 4 + index * 8, 8).unpack("n2N")
@@ -345,6 +354,13 @@ module Glyphic
         format = @reader.u16(data, selected[2])
         subtable = @reader.slice(data, selected[2], data.bytesize - selected[2])
         format == 12 ? cmap12(subtable) : cmap4(subtable)
+      end
+
+      # Without this data, a flag appears as two letters.
+      def build_emoji_sequences
+        EmojiSequences.new(@reader, @cmap)
+      rescue UnsupportedError
+        nil
       end
 
       # A font whose kerning data is damaged is still usable without it.
@@ -794,7 +810,7 @@ module Glyphic
     WORD_BREAK = /(?<=[\s\u200B])|(?=\s)|(?<=[\p{L}\p{N}][-\/\u2010\u2013\u2014])(?=\p{L})|(?:(?<=#{IDEOGRAPHIC})|(?=#{IDEOGRAPHIC}))(?<![#{NO_LINE_END}])(?![#{NO_LINE_START}])/
     # Fonts have no shape for these characters, or a visible one that is not meant for the reader.
     INVISIBLE = /[\u00AD\u200C-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF\u{E0100}-\u{E01EF}]/
-    # Without the rules that join characters, a skin tone would be a square after the hand or face.
+    # A skin tone that the font cannot join would be a square after the hand or face.
     SKIN_TONE = /(?<=\p{Emoji_Modifier_Base})\p{Emoji_Modifier}/
     # Justified text gets wider between words, and beside Chinese and Japanese characters.
     STRETCH = /(?<=\s)(?=\S)|(?<=#{IDEOGRAPHIC})(?=\S)|(?<=\S)(?=#{IDEOGRAPHIC})/
@@ -890,7 +906,7 @@ module Glyphic
     def visible(text, font, unwanted)
       return text if text.ascii_only? || text.encoding != Encoding::UTF_8
 
-      text.delete(unwanted).gsub(INVISIBLE, "").gsub(SKIN_TONE, "").gsub(/\p{^M}\p{M}+/) do |cluster|
+      font.join_emoji(text.delete(unwanted)).gsub(INVISIBLE, "").gsub(SKIN_TONE, "").gsub(/\p{^M}\p{M}+/) do |cluster|
         joined = cluster.unicode_normalize(:nfc)
         joined.each_char.all? { |character| font.glyph?(character) } ? joined : cluster
       end
@@ -1189,6 +1205,15 @@ module Glyphic
       @fonts.find { |font| font.glyph?(character) }&.glyph(character) || @fonts.first.glyph(character)
     end
 
+    # Only the first emoji font would find the glyphs again.
+    def join_emoji(text)
+      @fonts.each do |font|
+        joined = font.join_emoji(text)
+        return joined unless joined == text
+      end
+      text
+    end
+
     def kerning(left, right)
       font = @fonts.find { |candidate| candidate.glyph?(left) }
       font && font.equal?(@fonts.find { |candidate| candidate.glyph?(right) }) ? font.kerning(left, right) : 0
@@ -1249,7 +1274,7 @@ module Glyphic
 
   # The full names of the installed fonts, or only of those that have all characters of a text.
   def system_fonts(text: nil)
-    characters = text.to_s.scan(/[[:graph:]]/).uniq
+    characters = text.to_s.unicode_normalize.gsub(/[\p{C}\p{M}\s]/, "").chars.uniq
     # The names of fonts that a system keeps for itself start with a period, and some fonts have a ? for each letter.
     faces = SystemFonts.faces.reject { |face| face.title.to_s.match?(/\A(?:\.|\?*\z)/) }
     if characters.any?

@@ -1065,6 +1065,44 @@ RSpec.describe Glyphic do
       expect(font.render("A", color: "#00ff0080").bytes.unpack("C*").each_slice(4).to_a).to include([255, 0, 0, 128])
     end
 
+    it "mirrors the image of another glyph" do
+      font = load_ttf(size: 8, sbix: sbix("", apple(0, 0, "png ", png), apple(0, 0, "flip", [1].pack("n"))))
+      expect(font.glyph("B").image.bytes).to eq(([0, 0, 255, 128] * 4 + [255, 0, 0, 255] * 4).pack("C*") * 8)
+      endless = load_ttf(size: 8, sbix: sbix("", apple(0, 0, "flip", [2].pack("n")), apple(0, 0, "flip", [1].pack("n"))))
+      expect(endless.glyph("A").image).to be_nil
+    end
+
+    # A font with three glyphs whose second one stands for the emoji and whose third one for a joined emoji.
+    def joined(codepoints, **tables)
+      groups = codepoints.sort.map { |codepoint| [codepoint, codepoint, 1] }
+      cmap = [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 16 + groups.length * 12, 0, groups.length, *groups.flatten].pack("n2N*")
+      load_ttf(size: 8, cmap: cmap, sbix: sbix("", apple(0, 0, "png ", png), apple(1, 1, "png ", png)), **tables)
+    end
+
+    def named(name) = { post: [0x20000].pack("N") + "\0".b * 28 + [3, 0, 1, 258].pack("n4") + [name.length].pack("C") + name }
+
+    it "joins the characters of flags, skin tones, and professions by the names of the glyphs" do
+      { "u1F1EF_u1F1F5" => "\u{1F1EF}\u{1F1F5}", "u1F44D.3" => "\u{1F44D}\u{1F3FD}", "u0031_u20E3" => "1\uFE0F\u20E3",
+        "u1F469_u1F680.0" => "\u{1F469}\u200D\u{1F680}", "u1F3C3.2.W.u27A1" => "\u{1F3C3}\u{1F3FC}\u200D\u2640\uFE0F\u200D\u27A1\uFE0F" }.each do |name, text|
+        font = joined(text.codepoints.uniq, **named(name))
+        expect(font.text_width(text)).to eq(8), name
+        expect(font.render(text).bytes).to eq(font.render(Glyphic::Layout.lines(text, font).join).bytes)
+        expect(font.measure("#{text} #{text}", width: 12)).to eq([8, font.line_height * 2])
+        chain = Glyphic::Chain.new(Glyphic.default, font)
+        expect(chain.text_width("a#{text}")).to eq(Glyphic.default.text_width("a") + 8), name
+      end
+    end
+
+    it "joins characters by the ligatures of the font, and shows the members of an unknown group" do
+      woman, rocket, joiner = 0x1F469, 0x1F680, 0x200D
+      ligatures = [1, 8, 1, 14, 1, 1, 1, 1, 4, 2, 3, 1, 1].pack("n*")
+      gsub = [1, 0, 0, 0, 10].pack("n5") + [1, 4, 4, 0, 1, 8].pack("n6") + ligatures
+      font = joined([woman, rocket, joiner], GSUB: gsub)
+      expect(font.text_width([woman, joiner, rocket].pack("U*"))).to eq(8)
+      expect(font.text_width([woman, joiner, rocket, joiner, woman].pack("U*"))).to eq(24)
+      expect(joined([woman, rocket, joiner], GSUB: gsub.byteslice(0..-3)).text_width([woman, joiner, rocket].pack("U*"))).to eq(16)
+    end
+
     it "sets images without a position a little below the baseline, as macOS does" do
       font = load_ttf(size: 8, sbix: sbix("", apple(0, 0, "png ", png), ""))
       expect(font.glyph("A").bearing_y).to eq(7)

@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Draw color emoji from fonts that store them as PNG images, such as Apple Color Emoji and Noto Color Emoji. Add one to a `Glyphic::Chain`. `Glyph#image` holds the colors.
+- Draw color emoji from fonts that store them as PNG images, such as Apple Color Emoji and Noto Color Emoji. Add one to a `Glyphic::Chain`. Flags, skin tones, and other emoji of several characters are joined. `Glyph#image` holds the colors.
 - Load a `Glyphic::Chain` with `Glyphic.load(["Hiragino Sans", "Apple Color Emoji"], size: 32)`.
 - Add the `glyphic` command. `glyphic render` draws a text into an image, and `glyphic fonts` lists the installed fonts.
 - Add `Glyphic.system_fonts` for the names of the installed fonts. With `text:` it returns only fonts that have all characters of the text.

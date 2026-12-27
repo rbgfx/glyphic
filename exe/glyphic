@@ -30,7 +30,7 @@ USAGE = <<~TEXT
 TEXT
 
 def warn_of_missing_characters(face, name, text)
-  missing = text.scan(/[[:graph:]]/).uniq.reject { |character| face.glyph?(character) }.first(10)
+  missing = text.unicode_normalize.gsub(/[\p{C}\p{M}\s]/, "").chars.uniq.reject { |character| face.glyph?(character) }.first(10)
   return if missing.empty?
 
   warn "glyphic: #{name} has no #{missing.join(" ")}; list fonts that do with: glyphic fonts --for '#{missing.join}'"

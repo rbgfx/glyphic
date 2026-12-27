@@ -319,8 +319,9 @@ glyphic render "完成しました🎉" --font "Hiragino Sans" --font "Apple Col
 ~~~
 
 This works with fonts that store emoji as PNG images, and not with those that store
-colored outlines, such as Segoe UI Emoji. Emoji of several characters are not
-joined: skin tones are left out, a family appears as its members, and a flag as two letters.
+colored outlines, such as Segoe UI Emoji. Flags, skin tones, and other emoji of several
+characters are joined as far as the font has them. With Apple Color Emoji, some families and
+couples appear as their members.
 
 ## Development
 

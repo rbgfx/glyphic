@@ -28,10 +28,11 @@ module Glyphic
 
     # Returns an image in the size of the font, and its position from the origin of the glyph, or nil.
     def find(glyph)
-      png, left, top = @apple ? apple(glyph) : google(glyph)
+      png, left, top, mirrored = @apple ? apple(glyph) : google(glyph)
       return unless png
 
-      Placed.new(shrink(Tessel::PNG.decode(png)), (left * @scale).round, (top * @scale).round)
+      image = shrink(Tessel::PNG.decode(png))
+      Placed.new(mirrored ? mirror(image) : image, (left * @scale).round, (top * @scale).round)
     rescue Tessel::DecodeError, Tessel::UnsupportedError, Tessel::LimitError => error
       raise UnsupportedError, "invalid image in the font: #{error.message}"
     end
@@ -43,6 +44,7 @@ module Glyphic
       @reader.slice(@apple, 8, count * 4).unpack("N*").map { |offset| [@reader.u16(@apple, offset), offset] }.reject { |pixels, _| pixels.zero? }
     end
 
+    # Some glyphs are copies or mirror images of others.
     def apple(glyph, copied: false)
       return if glyph >= @glyph_count
 
@@ -51,7 +53,10 @@ module Glyphic
 
       left, bottom, type = @reader.slice(@apple, @strike + first, 8).unpack("s>2a4")
       data = @reader.slice(@apple, @strike + first + 8, last - first - 8)
-      return copied ? nil : apple(@reader.u16(data, 0), copied: true) if type == "dupe"
+      if %w[dupe flip].include?(type)
+        original = apple(@reader.u16(data, 0), copied: true) unless copied
+        return original && [*original, type == "flip"]
+      end
       return unless type == "png "
 
       # The font of macOS stores no position, and macOS draws it an eighth of its size below the baseline.
@@ -103,6 +108,11 @@ module Glyphic
         place = numbers.index(glyph)
         [@reader.u32(@index, position) * place, @reader.slice(@index, position + 4, BIG)] if place
       end
+    end
+
+    def mirror(image)
+      rows = image.bytes.unpack("L*").each_slice(image.width).flat_map(&:reverse)
+      Tessel::Image.from_rgba(image.width, image.height, rows.pack("L*"))
     end
 
     # Averages all pixels that fall into a new one. Transparent pixels must not add their color.
