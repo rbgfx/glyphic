@@ -37,8 +37,7 @@ def warn_of_missing_characters(face, name, text)
 end
 
 def draw(text, fonts:, size:, color:, width:, align:, outline:)
-  faces = fonts.map { |font| Glyphic.load(font, size: size, antialias: true) }
-  face = faces.length > 1 ? Glyphic::Chain.new(*faces) : faces.first || Glyphic.default
+  face = fonts.any? ? Glyphic.load(fonts, size: size, antialias: true) : Glyphic.default
   warn_of_missing_characters(face, fonts.empty? ? "the built-in font" : fonts.join(", "), text)
   # The built-in font has one size, so its pixels grow.
   scale = fonts.any? ? 1 : [(size / face.line_height.to_f).round, 1].max

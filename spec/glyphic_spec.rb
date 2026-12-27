@@ -1099,6 +1099,18 @@ RSpec.describe Glyphic do
       end
     end
 
+    it "loads several fonts as a chain" do
+      Dir.mktmpdir do |directory|
+        paths = [{ cmap: [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 28, 0, 1, 66, 66, 2].pack("n2N6") }, { sbix: sbix("", apple(0, 0, "png ", png), "") }].each_with_index.map do |tables, index|
+          File.join(directory, "#{index}.ttf").tap { |path| File.binwrite(path, ttf(**tables)) }
+        end
+        font = Glyphic.load(paths, size: 8)
+        expect(font).to be_a(Glyphic::Chain)
+        expect("AB".each_char.map { |character| !font.glyph(character).image.nil? }).to eq([true, false])
+      end
+      expect { Glyphic.load([]) }.to raise_error(ArgumentError, /at least one font/)
+    end
+
     it "leaves out skin tones, which it cannot join to the emoji" do
       font = load_ttf(size: 8)
       expect(font.text_width("\u{1F44D}\u{1F3FD}")).to eq(font.text_width("\u{1F44D}"))

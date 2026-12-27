@@ -311,7 +311,8 @@ emoji = Glyphic.system_font("Apple Color Emoji", "Noto Color Emoji", size: 32)
 Glyphic::Chain.new(letters, emoji).render("完成しました🎉", color: "#111827").write("done.png")
 ~~~
 
-On the command line, repeat <code>--font</code>:
+<code>Glyphic.load(["Hiragino Sans", "Apple Color Emoji"], size: 32)</code> loads such a chain
+in one call. On the command line, repeat <code>--font</code>:
 
 ~~~sh
 glyphic render "完成しました🎉" --font "Hiragino Sans" --font "Apple Color Emoji" -o done.png
