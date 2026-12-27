@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "open3"
 require "tmpdir"
 
 RSpec.describe Glyphic do
@@ -812,6 +813,17 @@ RSpec.describe Glyphic do
       expect(advance("Spec Var", size: 1024, axes: { wght: 600 })).to eq(1128)
     end
 
+    it "lists the installed fonts, or those that have the characters of a text" do
+      File.binwrite("#{fonts}/a.ttf", face("Spec Sans", "Spec Sans Bold", advance: 100))
+      File.binwrite("#{fonts}/b.ttf", face("Hidden", ".Spec Hidden", advance: 100))
+      File.binwrite("#{fonts}/c.ttf", face("Unreadable", "????", advance: 100, platform: 1))
+
+      expect(Glyphic.system_fonts).to include("Spec Sans Bold")
+      expect(Glyphic.system_fonts).not_to include(".Spec Hidden", "????")
+      expect(Glyphic.system_fonts(text: "A A")).to include("Spec Sans Bold")
+      expect(Glyphic.system_fonts(text: "Aあ")).not_to include("Spec Sans Bold")
+    end
+
     it "selects the face of a collection" do
       first = face("明朝", "明朝 Light", advance: 100, weight: 300, base: 20)
       second = face("明朝", "明朝 Regular", advance: 200, base: 20 + first.bytesize)
@@ -819,6 +831,44 @@ RSpec.describe Glyphic do
 
       expect(advance("明朝", size: 1024)).to eq(200)
       expect(advance("明朝 Light", size: 1024)).to eq(100)
+    end
+  end
+
+  describe "the command" do
+    def glyphic(*arguments, input: "")
+      libraries = $LOAD_PATH.flat_map { |path| ["-I", path] }
+      Open3.capture3(RbConfig.ruby, *libraries, File.expand_path("../exe/glyphic", __dir__), *arguments, stdin_data: input, binmode: true)
+    end
+
+    it "draws a text into an image" do
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "text.png")
+        output, error, status = glyphic("render", "Hi", "-o", path, "--color", "#ff0000", "--padding", "3")
+        expect([output, error, status.exitstatus]).to eq(["#{path}\n", "", 0])
+        image = Tessel::PNG.decode(File.binread(path))
+        expect(image.bytes.unpack("N*").uniq).to eq([0xffffffff, 0xff0000ff])
+      end
+    end
+
+    it "wraps the standard input to a width and writes to the standard output" do
+      output, = glyphic("render", "-", "-o", "-", "--width", "120", "--padding", "0", "--size", "8", input: "several words that need more than one line\n")
+      image = Tessel::PNG.decode(output)
+      expect(image.width).to eq(120)
+      expect(image.height).to be > Glyphic.default.line_height
+    end
+
+    it "explains wrong arguments in one line" do
+      { ["render", "x"] => /-o/, ["render", " ", "-o", "x.png"] => /empty/, ["render", "x", "-o", "x.png", "--size", "0"] => /--size/,
+        ["render", "x", "-o", "x.png", "--align", "justify"] => /--width/, ["fonts", "no such font"] => /no installed font/ }.each do |arguments, message|
+        _, error, status = glyphic(*arguments)
+        expect(error).to match(message)
+        expect(error.lines.length).to eq(1)
+        expect(status.exitstatus).to eq(1)
+      end
+    end
+
+    it "names characters that the font does not have" do
+      expect(glyphic("render", "日", "-o", "-")[1].force_encoding("UTF-8")).to include("has no 日")
     end
   end
 

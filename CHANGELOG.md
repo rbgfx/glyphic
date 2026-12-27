@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Add the `glyphic` command. `glyphic render` draws a text into an image, and `glyphic fonts` lists the installed fonts.
+- Add `Glyphic.system_fonts` for the names of the installed fonts. With `text:` it returns only fonts that have all characters of the text.
 - Let the lines of a paragraph reach both edges of the box with `align: :justify` in `draw_text_box`.
 - Make the lines of a title about equally long with `balance: true` in `draw_text_box` and `measure`.
 - Keep strokes that are thinner than a pixel without `antialias: true`. Small commas looked like periods, an `e` like a `c`, and lines of small Chinese and Japanese characters were missing. Some characters such as `_`, `+`, and `=` did not appear at all in sizes up to 10 pixels.

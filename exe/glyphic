@@ -1,0 +1,120 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "optparse"
+require "glyphic"
+
+# Ctrl-C ends the command without a list of the methods that were running.
+trap("INT") { exit 130 }
+
+# Without a locale, as in cron jobs and containers, Ruby takes names and texts in UTF-8 for binary data.
+if Encoding.default_external == Encoding::US_ASCII
+  Encoding.default_external = Encoding::UTF_8
+  ARGV.map! { |argument| argument.dup.force_encoding(Encoding::UTF_8) }
+end
+
+USAGE = <<~TEXT
+  usage: glyphic render TEXT -o IMAGE [--font FONT] [--size N] [--color COLOR] [--background COLOR]
+                 [--width N] [--align left|center|right|justify] [--outline COLOR] [--padding N]
+         glyphic fonts [PART] [--for TEXT]
+
+  render draws a text, black on white by default. With - as TEXT, it reads the standard input, and
+  with -o -, it writes a PNG to the standard output.
+  --font takes a font file or the name of an installed font. Without it, render uses the built-in
+  pixel font, which has the letters of European languages.
+  --width wraps the text into lines of at most that many pixels, and --background "#00000000" is
+  transparent.
+  fonts lists the installed fonts whose name contains PART. --for lists only the fonts that have all
+  characters of a text.
+TEXT
+
+def warn_of_missing_characters(face, name, text)
+  missing = text.scan(/[[:graph:]]/).uniq.reject { |character| face.glyph?(character) }.first(10)
+  return if missing.empty?
+
+  warn "glyphic: #{name || "the built-in font"} has no #{missing.join(" ")}; list fonts that do with: glyphic fonts --for '#{missing.join}'"
+end
+
+def draw(text, font:, size:, color:, width:, align:, outline:)
+  face = font ? Glyphic.load(font, size: size, antialias: true) : Glyphic.default
+  warn_of_missing_characters(face, font, text)
+  # The built-in font has one size, so its pixels grow.
+  scale = font ? 1 : [(size / face.line_height.to_f).round, 1].max
+  edge = outline ? (font ? [size / 12, 1].max : 1) : 0
+  style = { color: color, align: align }
+  style.update(outline: outline, outline_width: edge) if outline
+  if width
+    inner = width / scale - edge * 2
+    raise ArgumentError, "--width is too small" unless inner.positive?
+
+    layer = Tessel::Image.new(inner + edge * 2, face.measure(text, width: inner).last + edge * 2)
+    face.draw_text_box(layer, x: edge, y: edge, width: inner, text: text, **style)
+  else
+    layer = face.render(text, **style)
+  end
+  scale > 1 ? layer.scale_nearest(layer.width * scale, layer.height * scale) : layer
+end
+
+def render(text, output, background: "#ffffff", padding: nil, size: 32, font: nil, color: "#000000", width: nil, align: :left, outline: nil)
+  raise ArgumentError, "the text is empty" if text.strip.empty?
+
+  padding ||= size / 2
+  layer = draw(text, font: font, size: size, color: color, width: width, align: align, outline: outline)
+  image = Tessel::Image.new(layer.width + padding * 2, layer.height + padding * 2, fill: background).blit(layer, padding, padding)
+  return $stdout.binmode.write(Tessel::PNG.encode(image)) if output == "-"
+
+  image.write(output)
+  puts output
+end
+
+begin
+  command = ARGV.shift
+  case command
+  when "help", "-h", "--help" then puts USAGE
+  when "--version" then puts Glyphic::VERSION
+  when "render"
+    output = nil
+    options = {}
+    OptionParser.new do |opts|
+      opts.on("-o", "--output IMAGE") { |value| output = value }
+      opts.on("--font FONT") { |value| options[:font] = value }
+      opts.on("--size N", Integer) { |value| options[:size] = value }
+      opts.on("--color COLOR") { |value| options[:color] = value }
+      opts.on("--background COLOR") { |value| options[:background] = value }
+      opts.on("--width N", Integer) { |value| options[:width] = value }
+      opts.on("--align SIDE", %i[left center right justify]) { |value| options[:align] = value }
+      opts.on("--outline COLOR") { |value| options[:outline] = value }
+      opts.on("--padding N", Integer) { |value| options[:padding] = value }
+    end.parse!(ARGV)
+    raise ArgumentError, "render needs one text; put quotes around it" unless ARGV.length == 1
+    raise ArgumentError, "name the image with -o" unless output
+    raise ArgumentError, "--align justify needs --width" if options[:align] == :justify && !options[:width]
+
+    %i[size width].each { |name| raise ArgumentError, "--#{name} must be positive" if options[name] && !options[name].positive? }
+    raise ArgumentError, "--padding must not be negative" if options[:padding]&.negative?
+
+    text = ARGV.first == "-" ? $stdin.read.force_encoding(Encoding::UTF_8).chomp : ARGV.first
+    raise ArgumentError, "the text is not valid UTF-8" unless text.valid_encoding?
+
+    render(text, output, **options)
+  when "fonts"
+    text = nil
+    OptionParser.new { |opts| opts.on("--for TEXT") { |value| text = value } }.parse!(ARGV)
+    raise ArgumentError, "fonts takes one part of a name" if ARGV.length > 1
+
+    part = ARGV.first.to_s.downcase
+    names = Glyphic.system_fonts(text: text).select { |name| name.downcase.include?(part) }
+    raise ArgumentError, "no installed font matches" if names.empty?
+
+    puts names
+  else
+    warn USAGE
+    exit 2
+  end
+rescue Errno::EPIPE
+  # The reader, such as `head`, has seen enough.
+  exit 0
+rescue OptionParser::ParseError, ArgumentError, Glyphic::Error, SystemCallError => e
+  warn "glyphic: #{e.message.sub(/ @ \w+(?= - )/, "")}"
+  exit 1
+end

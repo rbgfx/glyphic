@@ -3,6 +3,8 @@ module Glyphic
 
   def self.load: (String path, ?size: Numeric?, ?antialias: bool, ?index: Integer, ?axes: Hash[Symbol | String, Numeric]?, **untyped options) -> Font
   def self.system_font: (*String names, ?size: Numeric?, ?antialias: bool, ?axes: Hash[Symbol | String, Numeric]?, **untyped options) -> Font
+  # The full names of the installed fonts, or only of those that have all characters of a text.
+  def self.system_fonts: (?text: String?) -> Array[String]
   def self.default: () -> Font
 
   class Glyph < Struct[untyped]

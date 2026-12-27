@@ -1196,6 +1196,22 @@ module Glyphic
     raise Error, "none of these fonts is installed: #{names.join(", ")}"
   end
 
+  # The full names of the installed fonts, or only of those that have all characters of a text.
+  def system_fonts(text: nil)
+    characters = text.to_s.scan(/[[:graph:]]/).uniq
+    # The names of fonts that a system keeps for itself start with a period, and some fonts have a ? for each letter.
+    faces = SystemFonts.faces.reject { |face| face.title.to_s.match?(/\A(?:\.|\?*\z)/) }
+    if characters.any?
+      faces = faces.select do |face|
+        font = load(face.path, index: face.index)
+        characters.all? { |character| font.glyph?(character) }
+      rescue UnsupportedError, SystemCallError
+        false
+      end
+    end
+    faces.map(&:title).uniq.sort
+  end
+
   def default
     @default ||= Builtin.font
   end

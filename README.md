@@ -21,6 +21,7 @@ Glyphic loads BDF bitmap fonts and TrueType and OpenType outlines, measures UTF-
 - TrueType and OpenType (.ttf, .otf, .ttc) outline loading and rasterization.
 - Any weight or width of variable fonts.
 - Installed fonts by name on macOS and Linux.
+- A command that draws text into images and lists fonts.
 - Pair kerning from GPOS and kern tables.
 - UTF-8 text measurement, wrapping, and text boxes.
 - Fallback chains for missing glyphs.
@@ -98,6 +99,26 @@ A family name such as <code>"Menlo"</code> selects the regular style. Use the
 full name for another style, such as <code>"Menlo Bold"</code>. The search covers
 the system and user font folders of macOS and Linux. The first call reads the
 names of all installed fonts, which took about 0.2 seconds for 1,400 files.
+
+<code>Glyphic.system_fonts</code> returns the full names of all installed fonts. With
+<code>text:</code> it returns only the fonts that have all characters of a text:
+
+~~~ruby
+Glyphic.system_fonts(text: "日本語").first(3)
+~~~
+
+### Command line
+
+<code>glyphic render</code> draws a text into an image, and <code>glyphic fonts</code>
+finds a font for it:
+
+~~~sh
+glyphic fonts --for "見出し"
+glyphic render "見出し" --font "Hiragino Sans" --size 48 --color white --background "#1e3a8a" -o title.png
+echo "A long text that wraps" | glyphic render - --width 320 --align center -o text.png
+~~~
+
+<code>glyphic help</code> lists all options.
 
 ### Variable fonts
 
