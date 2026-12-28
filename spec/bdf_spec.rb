@@ -55,9 +55,18 @@ RSpec.describe "Fonts made of pixels" do
     expect([blank.advance, blank.width, blank.height]).to eq([3, 0, 0])
   end
 
+  it "measure their characters when the file has no height for a line" do
+    shapes = [character(65, "#", "#", "#", y: -1), character(66, "#", y: 3)]
+    { "" => [4, 1], "FONT_ASCENT 0\nFONT_DESCENT 0\n" => [4, 1], "FONT_ASCENT 2\nFONT_DESCENT 2\n" => [2, 2], "FONT_ASCENT 1\nFONT_DESCENT 0\n" => [1, 0], "FONT_ASCENT 5\nFONT_DESCENT -5\n" => [4, 1] }.each do |head, heights|
+      font = load(*shapes, head: head)
+      expect([font.ascent, font.descent]).to eq(heights), head
+    end
+  end
+
   it "name what is wrong in a file" do
     expect { Glyphic::BDF.load(StringIO.new("FONT 2.1\n")) }.to raise_error(ArgumentError, "not a BDF font")
     expect { Glyphic::BDF.load(StringIO.new("")) }.to raise_error(ArgumentError, "not a BDF font")
+    ["-1 1", "1 -1"].each { |size| expect { load(character(65, "#").sub("BBX 1 1", "BBX #{size}")) }.to raise_error(Glyphic::UnsupportedError, "invalid BDF glyph bounds") }
     letter = character(65, "#####")
     { "BBX 5 1 0 0" => %w[BBX\ a\ 1\ 0\ 0 BBX\ -1\ 1\ 0\ 0 BBX\ 5\ -1\ 0\ 0 BBX\ 5\ 1\ 0], "\nF8\n" => ["\nF\n", "\nG8\n", "\n"] }.each do |line, others|
       others.each { |other| expect { load(letter.sub(line, other)) }.to raise_error(Glyphic::UnsupportedError, /\Ainvalid BDF glyph (bounds|bitmap)\z/), other }

@@ -104,10 +104,11 @@ RSpec.describe "The tables of font files" do
 
     it "move glyphs by the pairs of all horizontal parts of a kern table" do
       # Vertical parts, minimums, parts across the line, and other forms do not count.
-      parts = [[1, [[1, 2, -30], [2, 3, 40]]], [0, [[1, 3, 9]]], [3, [[1, 4, 9]]], [5, [[1, 5, 9]]], [0x201, [[1, 6, 9]]], [1, [[3, 1, -50]]]]
+      parts = [[1, [[1, 2, -30], [2, 3, 40]]], [0, [[1, 3, 9]]], [3, [[1, 4, 9]]], [5, [[1, 5, 9]]], [0x201, [[1, 6, 9]]], [0x101, [[1, 6, 9]]], [1, [[3, 1, -50]]]]
       windows = parts.map { |coverage, pairs| [0, 14 + pairs.length * 6, coverage, pairs.length, 0, 0, 0].pack("n7") + pairs.flatten.pack("n2s>" * pairs.length) }
-      apple = parts.map { |coverage, pairs| [16 + pairs.length * 6, { 1 => 0, 0 => 0x8000, 3 => 0x4000, 5 => 0x2000, 0x201 => 2 }.fetch(coverage), 0, pairs.length, 0, 0, 0].pack("Nn6") + pairs.flatten.pack("n2s>" * pairs.length) }
-      [[0, parts.length].pack("n2") + windows.join, [0x10000, parts.length].pack("N2") + apple.join].each do |table|
+      apple = parts.map { |coverage, pairs| [16 + pairs.length * 6, { 1 => 0, 0 => 0x8000, 3 => 0x4000, 5 => 0x2000, 0x201 => 2, 0x101 => 1 }.fetch(coverage), 0, pairs.length, 0, 0, 0].pack("Nn6") + pairs.flatten.pack("n2s>" * pairs.length) }
+      # One more part has nothing behind its header.
+      [[0, parts.length + 1, 0, 6, 0].pack("n5") + windows.join, [0x10000, parts.length + 1, 8, 0x80000000].pack("N4") + apple.join].each do |table|
         font = load_font(kern: table)
         moves = (1..6).to_a.product((1..6).to_a).to_h { |left, right| [[left, right], font.kerning([64 + left].pack("U"), [64 + right].pack("U"))] }
         expect(moves.reject { |_, move| move.zero? }).to eq([1, 2] => -30, [2, 3] => 40, [3, 1] => -50)

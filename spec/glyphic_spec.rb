@@ -1296,7 +1296,31 @@ RSpec.describe Glyphic do
       expect(font.glyph("A").to_h.slice(:advance, :bearing_x, :bearing_y, :width, :height, :alpha)).to eq(advance: 1024, bearing_x: 0, bearing_y: 0, width: 0, height: 0, alpha: "")
       # At a small size, the lines of the box have pixels all the same.
       small = load_ttf(size: 300, glyf: box, loca: [0, box.bytesize, box.bytesize, box.bytesize].pack("N4")).glyph("z")
-      expect(small.alpha.bytes.uniq - [0, 255]).to eq([])
+      expect([small.advance, small.alpha.bytes.uniq - [0, 255]]).to eq([300, []])
+    end
+
+    it "have at least one pixel, and contours with three points" do
+      upright, level = [[[5, 0], [5, 9], [5, 4]]], [[[2, 6], [9, 6], [4, 6]]]
+      expect([upright, level].map { |contours| load_glyphs(simple_glyph(contours)).glyph("A").to_h.values_at(:width, :height) }).to eq([[1, 9], [7, 1]])
+      expect(outlines(load_glyphs(simple_glyph([[[0, 0], [9, 9]], [[0, 0], [0, 4], [4, 4]], [[1, 1], [5, 1]]])))).to eq([[[0, 0], [0, 4], [4, 4]]])
+    end
+
+    it "stay inside of the file" do
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "font.ttf")
+        read = lambda do |bytes|
+          File.binwrite(path, bytes)
+          Glyphic.load(path, size: 16).glyph("A").width
+        end
+        tables = [0, 1, 0, 0].pack("C4")
+        directory_of = ->(count, *records) { tables + [count, 0, 0, 0].pack("n4") + records.map { |tag, offset, length| [tag, 0, offset, length].pack("a4N3") }.join }
+        wrong = "invalid TrueType table directory"
+        [tables, directory_of.call(0)[0, 11], directory_of.call(1, ["head", 0, 0])[0, 27], directory_of.call(2, ["head", 0, 0])].each { |bytes| expect { read.call(bytes) }.to raise_error(Glyphic::UnsupportedError, wrong) }
+        # These end exactly behind the directory, so only their tables are missing.
+        [directory_of.call(0), directory_of.call(1, ["maxp", 28, 0])].each { |bytes| expect { read.call(bytes) }.to raise_error(Glyphic::UnsupportedError) { |error| expect(error.message).not_to include("invalid TrueType table") } }
+        [[29, 0], [28, 1], [0, 29], [27, 2]].each { |offset, length| expect { read.call(directory_of.call(1, ["head", offset, length])) }.to raise_error(Glyphic::UnsupportedError, "invalid TrueType table data") }
+        expect(read.call(ttf)).to eq(16)
+      end
     end
 
     it "have 16 to 16384 units for the size of the font" do
@@ -1828,6 +1852,10 @@ RSpec.describe Glyphic do
       expect([[0, 0], [0, 2], [2, 0]].map { |place_of| place.call(*place_of) }).to eq([[0, 7], [0, 10], [2, 8]])
       nothing = { "a copy of no glyph" => apple(0, 0, "dupe", [3].pack("n")), "another format" => apple(0, 0, "jpg ", png), "no data" => apple(0, 0, "png ", "") }
       nothing.each { |name, data| expect(load_ttf(size: 8, sbix: sbix("", data, apple(0, 0, "png ", png))).glyph("A").image).to be_nil, name }
+      # The outline of a glyph stands in for an image that is missing. Without outlines, nothing is left but the width.
+      expect(load_ttf(size: 8, sbix: sbix("", "", apple(0, 0, "png ", png))).glyph("A").to_h.values_at(:width, :height, :bearing_y)).to eq([8, 8, 8])
+      bare = load_ttf(size: 8, glyf: nil, loca: nil, sbix: sbix("", "", apple(0, 0, "png ", png)))
+      expect(bare.glyph("A").to_h.slice(:advance, :bearing_x, :bearing_y, :width, :height, :alpha)).to eq(advance: 8, bearing_x: 0, bearing_y: 0, width: 0, height: 0, alpha: "")
       # Without the images, the index means nothing.
       expect(load_ttf(size: 8, CBLC: "x").glyph("A").width).to eq(8)
     end
