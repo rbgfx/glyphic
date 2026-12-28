@@ -29,15 +29,37 @@ module Glyphic
   end
   private_constant :Mask
 
+  # The coverage of each pixel, found the first time that a caller asks for it, because widths and outlines do not need it.
+  class Pixels
+    def initialize(&draw)
+      @draw = draw
+    end
+
+    def to_str
+      @bytes ||= @draw.call.freeze
+      @draw = nil
+      @bytes
+    end
+
+    def ==(other) = to_str == other.to_str
+    alias eql? ==
+
+    def hash = to_str.hash
+  end
+  private_constant :Pixels
+
   # `image` holds the colors of an emoji, and `alpha` its shape.
   Glyph = Struct.new(:advance, :bearing_x, :bearing_y, :width, :height, :alpha, :runs, :image, keyword_init: true) do
     def initialize(contours: nil, **attributes)
       super(**attributes)
-      self.alpha = String(alpha || "").b.freeze
+      self.alpha = String(self[:alpha] || "").b.freeze unless self[:alpha].is_a?(Pixels)
       @outlines = {}
       @contours = contours
       freeze
     end
+
+    remove_method :alpha
+    def alpha = self[:alpha].to_str
 
     def bytes = alpha
 
@@ -446,12 +468,12 @@ module Glyphic
         if @antialias || index.zero?
           glyph = antialiased_glyph(points, end_points, x_min, y_min, x_max, y_max, scale, (advance * scale).round, contours)
           # The thin lines of the box for missing characters can lie between the centers of pixels.
-          return @antialias ? glyph : Glyph.new(**glyph.to_h, alpha: glyph.alpha.tr("^\0", "\xFF".b), contours: contours)
+          return @antialias ? glyph : Glyph.new(**glyph.to_h, alpha: Pixels.new { glyph.alpha.tr("^\0", "\xFF".b) }, contours: contours)
         end
 
         width = [(x_max - x_min) * scale, 1].max.ceil
         height = [(y_max - y_min) * scale, 1].max.ceil
-        alpha = rasterize(points, end_points, x_min, y_min, x_max, y_max, width, height, scale)
+        alpha = Pixels.new { rasterize(points, end_points, x_min, y_min, x_max, y_max, width, height, scale) }
         Glyph.new(advance: (advance * scale).round, bearing_x: (x_min * scale).floor, bearing_y: (y_max * scale).ceil, width: width, height: height, alpha: alpha, contours: contours)
       end
 
@@ -734,6 +756,11 @@ module Glyphic
         top = (y_max * scale).ceil
         width = [(x_max * scale).ceil - left, 1].max
         height = [top - (y_min * scale).floor, 1].max
+        alpha = Pixels.new { antialias(points, end_points, left, top, width, height, scale) }
+        Glyph.new(advance: advance, bearing_x: left, bearing_y: top, width: width, height: height, alpha: alpha, contours: contours)
+      end
+
+      def antialias(points, end_points, left, top, width, height, scale)
         # Spans that cover a pixel in its full width are counted where they start and end, and added up at the end.
         coverage = Array.new(width * height, 0.0)
         changes = Array.new(width * height + 1, 0)
@@ -753,11 +780,10 @@ module Glyphic
           changes[row + last] -= 1
         end
         full = 0
-        alpha = coverage.each_with_index.map do |value, index|
+        coverage.each_with_index.map do |value, index|
           full += changes[index]
           ((value + full) * 255 / VERTICAL_SAMPLES).round.clamp(0, 255)
         end.pack("C*")
-        Glyph.new(advance: advance, bearing_x: left, bearing_y: top, width: width, height: height, alpha: alpha, contours: contours)
       end
 
       # Yields the horizontal spans inside the outline, using the nonzero winding rule, for each scanline center.

@@ -7,6 +7,7 @@
 - Explain arguments of `draw` in the wrong order, such as the text before its position.
 - Catch `Glyphic::UnsupportedError` with `rescue Glyphic::Error` too. It is still a kind of `ArgumentError`.
 - Draw TrueType glyphs that join their parts at numbered points. The two numbers were swapped, so parts were in the wrong place or the glyph was refused.
+- Measure text and get outlines of letters several times faster when a font first uses them. Only drawing on an image now needs their pixels.
 
 ## [0.8.0] - 2026-12-28
 
