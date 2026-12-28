@@ -9,7 +9,7 @@ Gem::Specification.new do |spec|
   spec.email = ["t.yudai92@gmail.com"]
 
   spec.summary = "Bitmap and outline font rendering for Ruby graphics"
-  spec.description = "BDF text rendering and layout on Tessel RGBA8 images."
+  spec.description = "Loads BDF, TrueType, and OpenType fonts, measures and wraps text, and draws it on Tessel images."
   spec.homepage = "https://github.com/rbgfx/glyphic"
   spec.license = "MIT"
   spec.required_ruby_version = ">= 3.1.0"
