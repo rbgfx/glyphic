@@ -17,7 +17,10 @@ require_relative "glyphic/variations"
 require_relative "glyphic/vertical"
 
 module Glyphic
-  class Error < StandardError; end
+  class Error < StandardError
+    # These errors are kinds of ArgumentError, and `rescue Error` catches them too.
+    def self.===(error) = super || (equal?(Error) && UnsupportedError === error)
+  end
   class UnsupportedError < ArgumentError; end
 
   # A coverage bitmap that is drawn but is not a glyph of a font.

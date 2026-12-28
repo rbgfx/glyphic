@@ -4,6 +4,18 @@ require "open3"
 require "tmpdir"
 
 RSpec.describe Glyphic do
+  it "catches all of its errors by their base class" do
+    [Glyphic::UnsupportedError].each do |kind|
+      caught = begin
+        raise kind, "message"
+      rescue Glyphic::Error => error
+        error
+      end
+      expect(caught).to be_a(kind).and be_a(ArgumentError)
+    end
+    expect(Glyphic::Error === ArgumentError.new).to be(false)
+  end
+
   it "has a version number" do
     expect(Glyphic::VERSION).not_to be nil
   end
