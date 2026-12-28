@@ -156,13 +156,13 @@ begin
 
     puts names
   else
-    warn USAGE
+    $stderr.puts USAGE
     exit 2
   end
 rescue Errno::EPIPE
   # The reader, such as `head`, has seen enough.
   exit 0
 rescue OptionParser::ParseError, ArgumentError, Glyphic::Error, SystemCallError => e
-  warn "glyphic: #{e.message.sub(/ @ \w+(?= - )/, "")}"
+  $stderr.puts "glyphic: #{e.message.sub(/ @ \w+(?= - )/, "")}"
   exit 1
 end
