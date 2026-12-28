@@ -1019,6 +1019,26 @@ RSpec.describe Glyphic do
     [1, 0, 0, 10, 10 + features.bytesize].pack("n5") + features + [1, 4, type, 0, 1, 8].pack("n6") + subtable
   end
 
+  # A GSUB table with the numbers of the lookups of each feature, and with the type and the subtables of each lookup.
+  def gsub(features, lookups)
+    list = lambda do |items|
+      offsets = items.each_with_object([2 + items.length * 2]) { |item, all| all << all.last + item.bytesize }
+      [items.length, *offsets.first(items.length)].pack("n*") + items.join
+    end
+    lookups = list.call(lookups.map do |type, *tables|
+      offsets = tables.each_with_object([6 + tables.length * 2]) { |table, all| all << all.last + table.bytesize }
+      [type, 0, tables.length, *offsets.first(tables.length)].pack("n*") + tables.join
+    end)
+    bodies = features.map { |_, numbers| [0, numbers.length, *numbers].pack("n*") }
+    position = 2 + features.length * 6
+    records = features.zip(bodies).map { |(tag, _), body| [tag, position].pack("a4n").tap { position += body.bytesize } }
+    features = [features.length].pack("n") + records.join + bodies.join
+    [1, 0, 0, 10, 10 + features.bytesize].pack("n5") + features + lookups
+  end
+
+  # Puts a subtable of another type into a lookup for extensions, some bytes behind its head.
+  def extension(type, table) = [1, type, 10].pack("n2N") + "\0\0".b + table
+
   # Moves glyph 2 by -512 units after glyph 1. Each record also holds a horizontal placement and a second value.
   it "keeps strokes that are thinner than a pixel" do
     points = [[0, 512], [128, 512], [128, 256], [60, 256], [60, 0], [40, 0], [40, 256], [0, 256]]
@@ -1164,6 +1184,29 @@ RSpec.describe Glyphic do
       expect(bold.draw(described_class.new, 0, 0, "A").first.map(&:first).max).to eq(24)
     end
 
+    it "places outlines by their left side bearing, and turns them around a point" do
+      font = load_ttf(size: 16, hmtx: [1024, 0, 2048, 256, 1024, 0].pack("n6"))
+      expect(font.draw(described_class.new, 3, 5, "A").first.sort).to eq([[7, 5], [7, 21], [23, 5], [23, 21]])
+      font.draw(contours, 3, 5, "A", angle: 30)
+      cosine, sine = Math.cos(Math::PI / 6), Math.sin(Math::PI / 6)
+      expected = [[4, 0], [4, 16], [20, 0], [20, 16]].map { |x, y| [3 + x * cosine - y * sine, 5 + x * sine + y * cosine] }
+      contours.first.sort.zip(expected.sort) { |point, wanted| point.zip(wanted) { |one, other| expect(one).to be_within(1e-9).of(other) } }
+      expect(contours.svg_path).to match(/\AM(-?\d+(\.\d{1,3})? -?\d+(\.\d{1,3})?L?){4}Z\z/)
+      expect(contours.svg_path.scan(/[-\d.]+/).map(&:to_f)).to eq(contours.first.flatten.map { |value| value.round(3) })
+      expect(contours.each).to be_a(Enumerator)
+      expect(contours.each { nil }).to equal(contours)
+    end
+
+    it "keeps the tips of lines that run back" do
+      # A tip beyond the end of the line to the next point, and one before its start.
+      { [[0, 0], [1024, 0], [512, 0], [512, 512], [0, 512]] => [0, 16], [[256, 0], [0, 0], [512, 0], [512, 512], [256, 512]] => [0, 8] }.each do |outline, limits|
+        steps = outline.transpose.map { |values| [values[0], *values.each_cons(2).map { |one, other| other - one }] }
+        glyph = [1, *outline.transpose.map(&:min), *outline.transpose.map(&:max)].pack("s>5") + [4, 0].pack("n2") + [1].pack("C") * 5 + steps.flatten.pack("s>*")
+        points = load_ttf(size: 16, glyph: glyph).draw(described_class.new, 0, 0, "A").first
+        expect([points.map(&:first).minmax, points.length]).to eq([limits, 5])
+      end
+    end
+
     it "keeps curves within a hundredth of a pixel, with few points" do
       # A circle whose points all lie off the curve.
       corners = [1, 0, 0, 1024, 1024].pack("s>5") + [3, 0].pack("n2") + [0, 0, 0, 0].pack("C4") + [0, 1024, 0, -1024, 0, 0, 1024, 0].pack("s>8")
@@ -1242,6 +1285,59 @@ RSpec.describe Glyphic do
       expect(font.with_letter_spacing(3).measure_vertical("\u3042\u3042")).to eq([10, 23])
       image = font.render_vertical("\u3042a", padding: 1, color: "#ff0000", outline: "#0000ff")
       expect(image.bytes.unpack("N*").tally).to match(0 => anything, 0xff0000ff => 80 + 18, 0x0000ffff => be > 40)
+    end
+
+    it "leaves room between the parts of a column and around it" do
+      glyphs = { "\u3042" => 10, "1" => 5, "2" => 5, "!" => 3, "a" => 5 }.to_h do |character, advance|
+        [character.ord, Glyphic::Glyph.new(width: advance - 2, height: 4, bearing_x: 1, bearing_y: 6, advance: advance, alpha: "\xFF".b * (advance - 2) * 4)]
+      end
+      narrow = Glyphic::Font.new(glyphs, line_height: 10, ascent: 8)
+      image = narrow.with_letter_spacing(3).render_vertical("\u3042\u3042a", padding: 2)
+      expect([image.width, image.height]).to eq([10 + 4, 10 + 3 + 10 + 3 + 5 + 4])
+      apart = Tessel::Image.new(image.width, image.height)
+      [["\u3042", 2], ["\u3042", 15], ["a", 28]].each { |text, y| narrow.draw_vertical(apart, 12, y, text) }
+      expect(rows(image)).to eq(rows(apart))
+
+      # Each short number has the shape of its own characters.
+      groups = narrow.render_vertical("12\u304212\u3042!!")
+      parts = [["12", 0], ["\u3042", 10], ["12", 20], ["\u3042", 30], ["!!", 40]]
+      apart = Tessel::Image.new(10, 50)
+      parts.each { |text, y| narrow.draw_vertical(apart, 10, y, text) }
+      expect(rows(groups)).to eq(rows(apart))
+      expect(rows(narrow.render_vertical("!!"))).not_to eq(rows(narrow.render_vertical("12")))
+      expect(narrow.measure_vertical("12".encode("US-ASCII"))).to eq([10, 10])
+
+      # A column that is lower than the given height ends at its last character.
+      expect(narrow.render_vertical("\u3042", height: 35, align: :bottom).height).to eq(10)
+      # A font without Japanese letters has cells as high as its lines.
+      plain = Glyphic::Font.new({ 0x61 => narrow.glyph("a") }, line_height: 12, ascent: 8)
+      expect(plain.measure_vertical("\u5B57\u5B57")).to eq([12, 24])
+    end
+
+    it "moves letters on their side as in a line" do
+      font = load_ttf(kern: [0, 1, 0, 20, 1, 1, 0, 0, 0, 1, 2].pack("n11") + [-512].pack("s>"))
+      expect(font.text_width("AB")).to eq(15)
+      expect(font.measure_vertical("AB")).to eq([font.line_height, 15])
+      expect(font.measure_vertical("A\u5B57B")).to eq([font.line_height, 20 + font.line_height])
+    end
+
+    it "finds the vertical shapes in all lookups of the feature" do
+      bracket = [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 28, 0, 1, 0x300C, 0x300D, 1].pack("n2N6")
+      # The glyphs 0, 1, and 2 have different widths. A coverage lists the glyphs, and a distance or a list the new ones.
+      distance = ->(glyphs, change) { [1, 6, change, 1, glyphs.length, *glyphs].pack("n*") }
+      list = ->(glyphs) { [2, 6 + glyphs.length * 2, glyphs.length, *glyphs.values, 1, glyphs.length, *glyphs.keys].pack("n*") }
+      other = [1, 1].pack("n2")
+      {
+        [{ "vert" => [0] }, [[1, distance.call([1, 2], 0xFFFF)]]] => [0, 1],
+        [{ "vert" => [0] }, [[1, list.call({ 1 => 2, 2 => 0 })]]] => [2, 0],
+        [{ "kern" => [0], "liga" => [0], "vert" => [2, 1] }, [[1, distance.call([1, 2], 0xFFFF)], [1, list.call({ 1 => 0, 2 => 0 })], [1, list.call({ 1 => 2 })]]] => [2, 0],
+        [{ "vert" => [0] }, [[1, list.call({ 1 => 2 }), list.call({ 1 => 0, 2 => 1 })]]] => [2, 1],
+        [{ "vert" => [0, 1] }, [[4, other], [7, extension(1, list.call({ 1 => 2, 2 => 1 }))]]] => [2, 1],
+        [{ "vert" => [0] }, [[7, extension(4, other), extension(1, distance.call([2], 0xFFFE))]]] => [nil, 0]
+      }.each do |(features, lookups), glyphs|
+        font = load_ttf(size: 8, cmap: bracket, hmtx: [0, 0, 1024, 0, 2048, 0].pack("n6"), GSUB: gsub(features, lookups))
+        expect(["\u300C", "\u300D"].map { |character| font.vertical_glyph(character)&.advance&./(8) }).to eq(glyphs)
+      end
     end
 
     it "takes the shapes of the font for vertical text" do
@@ -1369,6 +1465,48 @@ RSpec.describe Glyphic do
       expect(font.render("A", color: "#00ff0080").bytes.unpack("C*").each_slice(4).to_a).to include([255, 0, 0, 128])
     end
 
+    it "takes the smallest images that are not smaller than the font" do
+      strikes = { 0 => "#ffffff", 16 => "#0000ff", 8 => "#00ff00", 32 => "#ff0000" }.map do |pixels, color|
+        sbix("", apple(0, 0, "png ", Tessel::PNG.encode(Tessel::Image.new([pixels, 1].max, [pixels, 1].max, fill: color))), pixels: pixels).byteslice(12..)
+      end
+      offsets = strikes.each_with_object([8 + strikes.length * 4]) { |strike, all| all << all.last + strike.bytesize }
+      table = [1, 1, strikes.length, *offsets.first(strikes.length)].pack("n2N*") + strikes.join
+      colors = [4, 8, 9, 16, 17, 40].to_h do |size|
+        glyph = load_ttf(size: size, sbix: table).glyph("A")
+        expect([glyph.width, glyph.height]).to eq([size, size])
+        [size, glyph.image[0, 0].first(3)]
+      end
+      green, blue, red = [0, 255, 0], [0, 0, 255], [255, 0, 0]
+      expect(colors).to eq(4 => green, 8 => green, 9 => blue, 16 => blue, 17 => red, 40 => red)
+    end
+
+    it "averages the pixels of images that it makes smaller" do
+      random = Random.new(1)
+      [[8, 5], [1, 8]].each do |width, height|
+        source = Array.new(height) { Array.new(width) { [*Array.new(3) { random.rand(256) }, [0, 100, 255].sample(random: random)] } }
+        png = Tessel::PNG.encode(Tessel::Image.from_rgba(width, height, source.flatten.pack("C*")))
+        image = load_ttf(size: 3, sbix: sbix("", apple(0, 0, "png ", png))).glyph("A").image
+        columns, lines = [(width * 3 / 8.0).round, 1].max, (height * 3 / 8.0).round
+        expect([image.width, image.height]).to eq([columns, lines])
+        # Every pixel is cut into parts that fit into both images.
+        lines.times.to_a.product(columns.times.to_a) do |y, x|
+          parts = height.times.to_a.product(width.times.to_a).map { |down, right| source[(y * height + down) / lines][(x * width + right) / columns] }
+          opacity = parts.sum(&:last)
+          expected = opacity.zero? ? [0] * 4 : [*(0..2).map { |channel| parts.sum { |part| part[channel] * part[3] }.quo(opacity).round }, opacity.quo(parts.length).round]
+          expect(image[x, y].zip(expected).map { |one, other| (one - other).abs }.max).to be <= (opacity.zero? ? 0 : 1), "#{image[x, y]} is not #{expected}"
+        end
+      end
+    end
+
+    it "places images as the font says, and leaves out what is no image" do
+      place = ->(left, bottom) { load_ttf(size: 8, sbix: sbix("", apple(left, bottom, "png ", png))).glyph("A").to_h.values_at(:bearing_x, :bearing_y) }
+      expect([[0, 0], [0, 2], [2, 0]].map { |place_of| place.call(*place_of) }).to eq([[0, 7], [0, 10], [2, 8]])
+      nothing = { "a copy of no glyph" => apple(0, 0, "dupe", [3].pack("n")), "another format" => apple(0, 0, "jpg ", png), "no data" => apple(0, 0, "png ", "") }
+      nothing.each { |name, data| expect(load_ttf(size: 8, sbix: sbix("", data, apple(0, 0, "png ", png))).glyph("A").image).to be_nil, name }
+      # Without the images, the index means nothing.
+      expect(load_ttf(size: 8, CBLC: "x").glyph("A").width).to eq(8)
+    end
+
     it "mirrors the image of another glyph" do
       font = load_ttf(size: 8, sbix: sbix("", apple(0, 0, "png ", png), apple(0, 0, "flip", [1].pack("n"))))
       expect(font.glyph("B").image.bytes).to eq(([0, 0, 255, 128] * 4 + [255, 0, 0, 255] * 4).pack("C*") * 8)
@@ -1394,6 +1532,34 @@ RSpec.describe Glyphic do
         expect(font.measure("#{text} #{text}", width: 12)).to eq([8, font.line_height * 2])
         chain = Glyphic::Chain.new(Glyphic.default, font)
         expect(chain.text_width("a#{text}")).to eq(Glyphic.default.text_width("a") + 8), name
+      end
+    end
+
+    it "finds names in any order, and only in tables that have them" do
+      text = "\u2640\u{1F3FD}"
+      post = ->(version, numbers, names) { [version].pack("N") + "\0".b * 28 + [3, *numbers].pack("n*") + names.map { |name| [name.length].pack("C") + name }.join }
+      names = ["other", "u2640.3", "u27A1.3"]
+      { [0x20000, [0, 257, 259]] => 2, [0x20000, [0, 259, 257]] => 1, [0x20000, [259, 0, 260]] => 0, [0x30000, [0, 259, 257]] => nil, [0x20000, [1, 2, 257]] => nil }.each do |(version, numbers), glyph|
+        font = joined(text.codepoints, post: post.call(version, numbers, names), hmtx: [4096, 0, 1024, 0, 2048, 0].pack("n6"))
+        # Without the name, both characters keep their own glyphs.
+        expect(font.text_width(text)).to eq({ 0 => 32, 1 => 8, 2 => 16, nil => 24 }.fetch(glyph)), "#{version} #{numbers}"
+      end
+      arrow = "\u27A1\u{1F3FD}"
+      expect(joined(arrow.codepoints, post: post.call(0x20000, [0, 0, 260], names), hmtx: [0, 0, 1024, 0, 2048, 0].pack("n6")).text_width(arrow)).to eq(16)
+    end
+
+    it "finds ligatures in all lookups" do
+      # The glyphs 1 and 2 become one or the other.
+      ligature = ->(result) { [1, 8, 1, 14, 1, 1, 1, 1, 4, result, 2, 2].pack("n*") }
+      text = "\u{1F44D}\u{1F3FD}"
+      wrong = [1, 6, 1, 1, 1, 1].pack("n*")
+      {
+        [[1, wrong], [4, ligature.call(2)]] => 16, [[4, ligature.call(1), ligature.call(2)]] => 8, [[4, ligature.call(2)], [4, ligature.call(1)]] => 16,
+        [[7, extension(1, wrong), extension(4, ligature.call(2))]] => 16
+      }.each do |lookups, width|
+        font = joined(text.codepoints.reverse, GSUB: gsub({ "ccmp" => [0] }, lookups), hmtx: [0, 0, 1024, 0, 2048, 0].pack("n6"),
+                                               cmap: [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 40, 0, 2, 0x1F3FD, 0x1F3FD, 2, 0x1F44D, 0x1F44D, 1].pack("n2N9"))
+        expect(font.text_width(text)).to eq(width)
       end
     end
 
@@ -1438,6 +1604,40 @@ RSpec.describe Glyphic do
         expect(font.glyph("A").to_h.slice(:bearing_x, :bearing_y)).to eq(bearing_x: 1, bearing_y: 6)
         expect(font.glyph("A").image.bytes).to eq(picture.bytes)
         expect(font.glyph("B").to_h.slice(:advance, :width, :image)).to eq(advance: 8, width: 0, image: nil)
+      end
+    end
+
+    it "finds the images of all glyphs in several tables of a CBDT font" do
+      pictures = ["#ff0000", "#00ff00"].map { |color| Tessel::PNG.encode(Tessel::Image.new(8, 8, fill: color)) }
+      longest = pictures.map(&:bytesize).max
+      images = pictures.map { |data| [data.bytesize].pack("N") + data.ljust(longest, "\0".b) }
+      metrics = [[8, 8, 1, 6, 8], [8, 8, 2, 7, 8]].map { |values| values.pack("C2c2C") }
+      small = metrics.zip(images).map(&:join)
+      size = small[0].bytesize
+      big = metrics[0] + "\0" * 3
+      # The index of a strike lists tables for the glyphs 0, and 1 to 2. The data starts at an odd place.
+      build = lambda do |format, image_format, body, data|
+        tables = [[0, 0, 16, 1, 2, 24].pack("n2Nn2N"), [1, 17, 0].pack("n2N"), [format, image_format, 9].pack("n2N") + body].join
+        strike = ->(pixels, start) { [start, tables.bytesize, 2, 0].pack("N4") + "\0".b * 24 + [0, 2, 1, pixels, 32, 1].pack("n2C4") }
+        records = [strike.call(0, 0), strike.call(8, 8 + 48 * 3), strike.call(20, 0)]
+        { CBLC: [3, 0, 3].pack("n2N") + records.join + tables, CBDT: "\0".b * 9 + data }
+      end
+      both = [[1, 6], [2, 7]]
+      {
+        [1, 17, [0, size, size * 2].pack("N3"), small.join] => both,
+        [3, 17, [0, size, size * 2].pack("n3"), small.join] => both,
+        [4, 17, [2, 1, 0, 2, size, 3, size * 2].pack("Nn6"), small.join] => both,
+        [2, 19, [images[0].bytesize].pack("N") + big, images.join] => [[1, 6]] * 2,
+        [5, 19, [images[0].bytesize].pack("N") + big + [2, 1, 2].pack("Nn2"), images.join] => [[1, 6]] * 2
+      }.each do |arguments, places|
+        font = load_ttf(size: 8, glyf: nil, loca: nil, **build.call(*arguments))
+        glyphs = ["A", "B"].map { |character| font.glyph(character) }
+        expect(glyphs.map { |glyph| [glyph.bearing_x, glyph.bearing_y] }).to eq(places), arguments.first(2).inspect
+        expect(glyphs.map { |glyph| glyph.image[7, 7] }).to eq([[255, 0, 0, 255], [0, 255, 0, 255]])
+      end
+      # No data, a format without a place for the data, one without metrics, and one that is no PNG.
+      [[1, 17, [0, 0, size].pack("N3")], [9, 17, "\0" * 12], [1, 19, [0, size, size * 2].pack("N3")], [1, 1, [0, size, size * 2].pack("N3")]].each do |arguments|
+        expect(load_ttf(size: 8, glyf: nil, loca: nil, **build.call(*arguments, small.join)).glyph("A").image).to be_nil
       end
     end
 
