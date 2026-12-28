@@ -553,7 +553,9 @@ module Glyphic
         loop do
           flags, component_index = @reader.slice(glyph, cursor, 4).unpack("n2")
           words = flags.anybits?(1)
-          arguments = @reader.slice(glyph, cursor + 4, words ? 4 : 2).unpack(words ? "s>2" : "c2")
+          # Distances have a sign, and the numbers of points have none.
+          types = flags.anybits?(2) ? %w[c2 s>2] : %w[C2 n2]
+          arguments = @reader.slice(glyph, cursor + 4, words ? 4 : 2).unpack(types[words ? 1 : 0])
           cursor += words ? 8 : 6
           components << [flags, component_index, arguments, component_transform(glyph, flags, cursor)]
           cursor += transform_size(flags)
@@ -577,8 +579,8 @@ module Glyphic
             transformed.map! { |x, y| [x + dx, y + dy] }
             transformed_reference.map! { |x, y| [x + dx, y + dy] }
           else
-            parent = reference_points[arg2]
-            child = transformed_reference[arg1]
+            parent = reference_points[arg1]
+            child = transformed_reference[arg2]
             raise UnsupportedError, "invalid TrueType composite point index" unless parent && child
             offset_x = parent[0] - child[0]
             offset_y = parent[1] - child[1]

@@ -1086,13 +1086,13 @@ RSpec.describe Glyphic do
   # Moves the right edge of a square by 512 units and its advance width by 256. Two corners are left to interpolation.
   def wider = one_tuple([3, 2, 1, 2, 2].pack("C5") + [0x42, 512, 0, 256, 0x82].pack("Cs>3C"))
 
-  def load_otf(charstrings, subroutines: [], cff: nil)
+  def load_otf(charstrings, subroutines: [], cff: nil, size: 4, **tables)
     strings = charstrings.map { |codes| codes.flatten.pack("C*") }
-    font = ttf("CFF ": cff || cff_table(strings, subroutines.map { |codes| codes.flatten.pack("C*") }), loca: nil, glyf: nil)
+    font = ttf("CFF ": cff || cff_table(strings, subroutines.map { |codes| codes.flatten.pack("C*") }), loca: nil, glyf: nil, **tables)
     Dir.mktmpdir do |directory|
       path = File.join(directory, "font.otf")
       File.binwrite(path, "OTTO".b + font.byteslice(4..))
-      return Glyphic.load(path, size: 4)
+      return Glyphic.load(path, size: size)
     end
   end
 
@@ -1168,6 +1168,201 @@ RSpec.describe Glyphic do
       offset += data.bytesize
     end
     directory + tables.values.join
+  end
+
+  describe "the outlines of a font file" do
+    # At this size, a unit of the font is a pixel.
+    def outlines(font, character = "A") = font.draw(Glyphic::Contours.new, 0, 0, character).to_a.map { |points| points.map { |x, y| [x.round(6), -(y - font.ascent).round(6)] } }
+
+    # A glyph with the points of its contours, each with its place and whether it lies on the curve. The short form leaves
+    # out what repeats, and writes small steps in one byte.
+    def simple_glyph(contours, short: false, instructions: "")
+      points = contours.flatten(1)
+      flags = points.map { |_, _, on| on == false ? 0 : 1 }
+      steps = [0, 1].map { |axis| points.map { |point| point[axis] }.then { |values| [values[0], *values.each_cons(2).map { |one, other| other - one }] } }
+      data = steps.each_with_index.map do |values, axis|
+        values.each_with_index.map do |step, index|
+          next [step].pack("s>") if !short || step.abs > 255
+
+          flags[index] |= (step.zero? ? 16 : step.positive? ? 18 : 2) << axis
+          step.zero? ? "" : [step.abs].pack("C")
+        end.join
+      end
+      flags = short ? flags.chunk_while { |one, other| one == other }.flat_map { |run| run.length > 1 ? [run[0] | 8, run.length - 1] : run } : flags
+      ends = contours.map(&:length).each_with_object([]) { |length, all| all << (all.last || -1) + length }
+      bounds = points.map { |point| point.first(2) }.transpose.map(&:minmax).transpose.flatten
+      [contours.length, *bounds].pack("s>5") + [*ends, instructions.bytesize].pack("n*") + instructions + flags.pack("C*") + data.join
+    end
+
+    # A font whose first glyphs are the given ones. They start where their left side bearing says, which is their left edge.
+    def load_glyphs(*glyphs, size: 1024, **options)
+      glyphs = glyphs.map { |glyph| glyph.bytesize.odd? ? "#{glyph}\0" : glyph }
+      offsets = glyphs.each_with_object([0, 0]) { |glyph, all| all << all.last + glyph.bytesize }
+      bearings = glyphs.flat_map { |glyph| [1024, glyph.unpack1("x2s>")] }
+      cmap = [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 28, 0, 1, 65, 64 + glyphs.length, 1].pack("n2N6")
+      load_ttf(size: size, glyf: glyphs.join, loca: offsets.pack("N*"), maxp: [1, 0, glyphs.length + 1].pack("n3"),
+               hhea: [1, 0, 1024, 0].pack("n2s>2") + "\0" * 26 + [glyphs.length + 1].pack("n"), hmtx: [1024, 0, *bearings].pack("ns>" * (glyphs.length + 1)), cmap: cmap, **options)
+    end
+
+    it "are read from the long and the short form of the points" do
+      contours = [[[-20, 5], [-20, 45], [30, 45], [30, 25], [10, 25], [10, 5]], [[40, 0], [40, 300], [345, 300], [345, 299], [41, 299], [41, 1]]]
+      [{}, { short: true }, { short: true, instructions: "\1\2\3" }].each do |form|
+        expect(outlines(load_glyphs(simple_glyph(contours, **form)))).to eq(contours), form.inspect
+      end
+      # The positions of the glyphs can have two bytes, which count pairs.
+      square, line = [[[0, 0], [0, 8], [8, 8], [8, 0]]], [[[2, 0], [2, 9], [3, 9], [3, 0]]]
+      glyphs = [square, line].map { |points| simple_glyph(points).then { |glyph| glyph.bytesize.odd? ? "#{glyph}\0" : glyph } }
+      half = load_glyphs(*glyphs, head: "\0" * 18 + [1024].pack("n") + "\0" * 32, loca: [0, 0, glyphs[0].bytesize / 2, glyphs.sum(&:bytesize) / 2].pack("n4"))
+      expect([outlines(half, "A"), outlines(half, "B")]).to eq([square, line])
+    end
+
+    it "follow the curves between the points" do
+      # Points off the curve have a point on it between them, which a font can leave out. A contour can start anywhere.
+      explicit = [[0, 0], [0, 40, false], [40, 40], [60, 40, false], [80, 20], [100, 0, false], [60, -20], [20, -40, false]]
+      implicit = explicit.values_at(0, 1, 2, 3, 5, 7)
+      curves = [[[0, 0], [0, 40], [40, 40]], [[40, 40], [60, 40], [80, 20]], [[80, 20], [100, 0], [60, -20]], [[60, -20], [20, -40], [0, 0]]]
+      samples = curves.flat_map do |points|
+        (0..40).map { |step| [0, 1].map { |axis| a, b, c = points.map { |point| point[axis] }; t = step / 40.0; a * (1 - t)**2 + 2 * b * t * (1 - t) + c * t * t } }
+      end
+      distance = lambda do |(x, y), line|
+        line.each_cons(2).reject { |one, other| one == other }.map do |(ax, ay), (bx, by)|
+          along = (((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax)**2 + (by - ay)**2)).clamp(0, 1)
+          Math.hypot(x - ax - along * (bx - ax), y - ay - along * (by - ay))
+        end.min
+      end
+      follow = lambda do |outline|
+        closed = outline + outline.first(1)
+        outline.all? { |point| distance.call(point, samples) < 0.1 } && samples.all? { |point| distance.call(point, closed) < 0.1 }
+      end
+
+      wanted = outlines(load_glyphs(simple_glyph([explicit])))[0]
+      expect(follow.call(wanted)).to be(true)
+      expect(wanted.length).to be_between(100, 1200)
+      # Smaller curves need fewer points.
+      expect(outlines(load_glyphs(simple_glyph([explicit]), size: 102.4))[0].length).to be_between(wanted.length / 5, wanted.length / 2)
+      6.times { |start| expect(follow.call(outlines(load_glyphs(simple_glyph([implicit.rotate(start)])))[0])).to be(true), "from point #{start}" }
+      two = outlines(load_glyphs(simple_glyph([[[200, 0], [200, 9], [209, 0]], implicit, [[300, 0], [300, 9], [309, 0]]])))
+      expect(two.map(&:length)).to eq([3, outlines(load_glyphs(simple_glyph([implicit])))[0].length, 3])
+    end
+
+    it "put the parts of a glyph together" do
+      part = [[2, 1], [2, 11], [22, 11]]
+      other = [[0, 0], [0, 5], [5, 0]]
+      half = ->(value) { (value * 16_384).round }
+      # The flags, the glyph, how it is moved, its matrix, and the matrix in the full form.
+      cases = {
+        [2, [30, -7], [], [1, 0, 0, 1]] => [30, -7], [3, [300, -200], [], [1, 0, 0, 1]] => [300, -200], [2 | 8, [3, 4], [0.5], [0.5, 0, 0, 0.5]] => [3, 4],
+        [3 | 64, [3, 4], [1.5, -0.5], [1.5, 0, 0, -0.5]] => [3, 4], [2 | 128, [3, 4], [0.5, 0.25, -1, 1.5], [0.5, 0.25, -1, 1.5]] => [3, 4],
+        # The third point of the part goes to the second point before it.
+        [0, [1, 2], [], [1, 0, 0, 1]] => [0 - 22, 5 - 11], [1 | 8, [1, 2], [0.5], [0.5, 0, 0, 0.5]] => [0 - 11, 5 - 5.5]
+      }
+      cases.each do |(flags, arguments, scales, (a, b, c, d)), (dx, dy)|
+        transformed = part.map { |x, y| [x * a + y * c + dx, x * b + y * d + dy] }
+        packed = arguments.pack(flags.anybits?(1) ? "s>2" : "c2")
+        records = [2 | 32, 2, 0, 0].pack("n2c2") + [flags | 32, 1].pack("n2") + packed + scales.map(&half).pack("s>*") + [3, 2, 400, 0].pack("n2s>2")
+        left = [other, transformed, other.map { |x, y| [x + 400, y] }].flatten(1).map(&:first).min
+        font = load_glyphs(simple_glyph([part]), simple_glyph([other]), [-1, left.round, 0, 0, 0].pack("s>5") + records)
+        expect(outlines(font, "C")).to eq([other, transformed, other.map { |x, y| [x + 400, y] }]), flags.to_s
+      end
+
+      endless = [-1, 0, 0, 0, 0, 2, 1, 0].pack("s>5n2n")
+      expect { load_glyphs(endless).glyph("A") }.to raise_error(Glyphic::UnsupportedError, /cyclic/)
+      [[1, 9], [9, 1]].each do |arguments|
+        broken = [-1, 0, 0, 0, 0].pack("s>5") + [2 | 32, 1, 0, 0].pack("n2c2") + [0, 1, *arguments].pack("n2c2")
+        expect { load_glyphs(simple_glyph([part]), broken).glyph("B") }.to raise_error(Glyphic::UnsupportedError, /point index/)
+      end
+    end
+
+    it "are the same for every way to write them in CFF" do
+      n = ->(*values) { cff_number(*values) }
+      drawing = ->(*code) { outlines(load_otf([[14], code + [14], [14]], size: 1024)) }
+      move = [n.(3, 4), 21]
+      curve = ->(*values) { [n.(*values), 8] }
+      line = ->(*values) { [n.(*values), 5] }
+      close = line.(0, -9)
+      {
+        # Lines
+        [n.(5, 6, -7), 6] => [line.(5, 0), line.(0, 6), line.(-7, 0)],
+        [n.(5, 6, -7), 7] => [line.(0, 5), line.(6, 0), line.(0, -7)],
+        [n.(5, 6, -7, 8), 5] => [line.(5, 6), line.(-7, 8)],
+        # Curves, and curves with a line
+        [n.(1, 9, 8, 7, 6, -5, 9, 1, 7, 2, 6, 3), 8] => [curve.(1, 9, 8, 7, 6, -5), curve.(9, 1, 7, 2, 6, 3)],
+        [n.(1, 9, 8, 7, 6, -5, 4, -20), 24] => [curve.(1, 9, 8, 7, 6, -5), line.(4, -20)],
+        [n.(4, -20, 1, 9, 8, 7, 6, -5), 25] => [line.(4, -20), curve.(1, 9, 8, 7, 6, -5)],
+        # Curves that start and end in the direction of an axis
+        [n.(9, 8, 7, 6, 5, 4, 3, 2), 26] => [curve.(0, 9, 8, 7, 0, 6), curve.(0, 5, 4, 3, 0, 2)],
+        [n.(1, 9, 8, 7, 6, 5, 4, 3, 2), 26] => [curve.(1, 9, 8, 7, 0, 6), curve.(0, 5, 4, 3, 0, 2)],
+        [n.(9, 8, 7, 6, 5, 4, 3, 2), 27] => [curve.(9, 0, 8, 7, 6, 0), curve.(5, 0, 4, 3, 2, 0)],
+        [n.(1, 9, 8, 7, 6, 5, 4, 3, 2), 27] => [curve.(9, 1, 8, 7, 6, 0), curve.(5, 0, 4, 3, 2, 0)],
+        [n.(9, 8, 7, 6, 5, 4, 3, 2), 30] => [curve.(0, 9, 8, 7, 6, 0), curve.(5, 0, 4, 3, 0, 2)],
+        [n.(9, 8, 7, 6, 5, 4, 3, 2, 1), 30] => [curve.(0, 9, 8, 7, 6, 0), curve.(5, 0, 4, 3, 1, 2)],
+        [n.(9, 8, 7, 6, 5), 31] => [curve.(9, 0, 8, 7, 5, 6)],
+        [n.(9, 8, 7, 6, 5, 4, 3, 2), 31] => [curve.(9, 0, 8, 7, 0, 6), curve.(0, 5, 4, 3, 2, 0)],
+        # Two curves that make a flat bow
+        [n.(9, 8, 7, 6, 5, 4, 3), 12, 34] => [curve.(9, 0, 8, 7, 6, 0), curve.(5, 0, 4, -7, 3, 0)],
+        [n.(9, 1, 8, 7, 6, 5, 4, -2, 3), 12, 36] => [curve.(9, 1, 8, 7, 6, 0), curve.(5, 0, 4, -2, 3, -6)],
+        [n.(9, 1, 8, 7, 6, 2, 5, 3, 4, -2, 3, 1, 50), 12, 35] => [curve.(9, 1, 8, 7, 6, 2), curve.(5, 3, 4, -2, 3, 1)],
+        [n.(9, 1, 8, 7, 6, 2, 5, 3, 4, -2, 3), 12, 37] => [curve.(9, 1, 8, 7, 6, 2), curve.(5, 3, 4, -2, 3, -11)],
+        [n.(1, 9, 7, 8, 2, 6, 3, 5, -2, 4, 3), 12, 37] => [curve.(1, 9, 7, 8, 2, 6), curve.(3, 5, -2, 4, -11, 3)],
+        # Numbers in one, two, three, and five bytes
+        [139 + 100, 139 - 100, 5] => [line.(100, -100)],
+        [247, 0, 250, 255, 5] => [line.(108, 1131)],
+        [251, 0, 254, 255, 5] => [line.(-108, -1131)],
+        [255, 0, 5, 0, 0, 255, 255, 250, 0, 0, 5] => [line.(5, -6)],
+        # Hints, and masks with a bit for each of them
+        [n.(1, 2), 1, n.(1, 2, 3, 4), 3, n.(*[1] * 10), 23, 19, 21, line.(5, 6), 20, 21, line.(7, 8)] => [line.(5, 6), line.(7, 8)],
+        [n.(1, 2), 18, n.(*[1] * 16), 19, 21, 21, line.(5, 6)] => [line.(5, 6)]
+      }.each do |code, basic|
+        wanted = drawing.(move, basic, close)
+        expect(wanted[0].length).to be >= 3
+        expect(drawing.(move, code, close)).to eq(wanted), code.inspect
+      end
+
+      triangle = [line.(9, 0), line.(0, 9)]
+      # The number in front of the first move belongs to the width of the glyph. A move ends a contour.
+      [[n.(3, 4), 21], [n.(77, 3, 4), 21], [n.(3), 22, n.(4), 4], [n.(77, 3), 22, n.(4), 4], [n.(77, 4), 4, n.(3), 22]].each do |start|
+        expect(drawing.(start, triangle, n.(50, 0), 21, triangle)).to eq([[[3, 4], [12, 4], [12, 13]], [[62, 13], [71, 13], [71, 22]]])
+      end
+      expect { drawing.(move, 9) }.to raise_error(Glyphic::UnsupportedError, /operator 9/)
+      expect { drawing.(move, n.(1, 2, 3), 5) }.to raise_error(Glyphic::UnsupportedError, /invalid CFF charstring/)
+    end
+
+    it "are smooth where CFF fonts have curves" do
+      # A curve from the origin to (90, 0) that rises to three quarters of 80.
+      points = outlines(load_otf([[14], [cff_number(0, 0), 21, cff_number(0, 80, 90, 0, 0, -80), 8, 14], [14]], size: 1024))[0]
+      expect(points.length).to be_between(50, 500)
+      expect(points.map(&:last).max).to be_within(0.01).of(60)
+      # The place on the curve follows from the horizontal position 90 * (3 * t * t - 2 * t * t * t).
+      points.each do |x, y|
+        t = (0.0..1.0).bsearch { |value| 90 * (3 * value**2 - 2 * value**3) >= x } || 1
+        expect(y).to be_within(0.1).of(240 * t * (1 - t))
+      end
+    end
+
+    it "use the subroutines of all sizes" do
+      line = ->(length) { [cff_number(length), 6, 11] }
+      up = [cff_number(9), 7]
+      [[3, 107], [1239, 107], [1240, 1131]].each do |count, bias|
+        subroutines = Array.new(count) { [11] }
+        subroutines[2] = line.call(9)
+        subroutines[count - 1] = line.call(7)
+        first = [cff_number(0, 0), 21, cff_number(2 - bias), 10, up, 14]
+        last = [cff_number(0, 0), 21, cff_number(count - 1 - bias), 10, up, 14]
+        font = load_otf([[14], first, last], subroutines: subroutines, size: 1024)
+        expect(outlines(font, "A")).to eq([[[0, 0], [count == 3 ? 7 : 9, 0], [count == 3 ? 7 : 9, 9]]])
+        expect(outlines(font, "B")).to eq([[[0, 0], [7, 0], [7, 9]]])
+      end
+      # A glyph can end in a subroutine. Ten of them can call each other.
+      chain = Array.new(12) { |index| [cff_number(index + 1 - 107), 10, 11] }
+      chain[9] = [cff_number(9), 6, up, 14]
+      font = load_otf([[14], [cff_number(0, 0), 21, cff_number(-107), 10, cff_number(5), 6, 14], [14]], subroutines: chain, size: 1024)
+      expect(outlines(font)).to eq([[[0, 0], [9, 0], [9, 9]]])
+      deep = load_otf([[14], [cff_number(-107), 10, 14], [14]], subroutines: [*Array.new(11) { |index| [cff_number(index + 1 - 107), 10, 11] }, [11]], size: 1024)
+      expect { deep.glyph("A") }.to raise_error(Glyphic::UnsupportedError, /nested too deeply/)
+      [-108, 2 - 107].each do |number|
+        expect { load_otf([[14], [cff_number(number), 10, 14], [14]], subroutines: [[11], [11]], size: 1024).glyph("A") }.to raise_error(Glyphic::UnsupportedError, /subroutine/)
+      end
+    end
   end
 
   describe Glyphic::Contours do
