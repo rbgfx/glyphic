@@ -1,0 +1,367 @@
+# frozen_string_literal: true
+
+require "tmpdir"
+
+# Writes tables with random contents in all of their forms, and compares fonts with the plain numbers behind the tables.
+RSpec.describe "The tables of font files" do
+  let(:random) { Random.new(7) }
+
+  # Glyphs from 1 on belong to the characters from "A" on. A unit of the font is a pixel.
+  def load_font(glyph_count: 40, axes: nil, **tables)
+    tables = {
+      head: "\0".b * 18 + [1024].pack("n") + "\0".b * 30 + [1, 0].pack("n2"), hhea: [1, 0, 800, -224].pack("n2s>2") + "\0".b * 26 + [glyph_count].pack("n"),
+      maxp: [1, 0, glyph_count].pack("n3"), hmtx: [500, 0].pack("n2") * glyph_count, loca: "\0".b * 4 * (glyph_count + 1), glyf: "\0".b,
+      cmap: [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 28, 0, 1, 65, 63 + glyph_count, 1].pack("n2N6")
+    }.merge(tables).compact
+    offset = 12 + tables.length * 16
+    records = tables.map { |tag, data| (tag.to_s.b + [0, offset, data.bytesize].pack("N3")).tap { offset += data.bytesize } }
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "font.ttf")
+      File.binwrite(path, ["\0\1\0\0".b, [tables.length, 0, 0, 0].pack("n4"), *records, *tables.values].join)
+      return Glyphic.load(path, size: 1024, axes: axes)
+    end
+  end
+
+  # Puts parts behind a head, which gets the position of each part.
+  def with_offsets(parts, head_size)
+    position = head_size
+    offsets = parts.map { |part| position.tap { position += part.bytesize } }
+    [yield(offsets), *parts].join
+  end
+
+  describe "for kerning" do
+    # Glyphs with their numbers, in one of the two forms: a list, or ranges.
+    def coverage(glyphs)
+      return [1, glyphs.length, *glyphs].pack("n*") if random.rand(2).zero?
+
+      ranges = glyphs.each_with_index.slice_when { |(one, _), (other, _)| other != one + 1 }.map { |run| [run.first[0], run.last[0], run.first[1]] }
+      [2, ranges.length, *ranges.flatten].pack("n*")
+    end
+
+    def classes(classes)
+      first, last = classes.keys.minmax
+      return [1, first, last - first + 1, *(first..last).map { |glyph| classes.fetch(glyph, 0) }].pack("n*") if random.rand(2).zero?
+
+      ranges = classes.sort.slice_when { |(one, a), (other, b)| other != one + 1 || a != b }.map { |run| [run.first[0], run.last[0], run.first[1]] }
+      [2, ranges.length, *ranges.flatten].pack("n*")
+    end
+
+    # The advance is the third number of a value, after the two of its place. Other numbers must not count.
+    def value(format, advance) = 8.times.filter_map { |bit| bit == 2 ? advance : random.rand(1..99) if format[bit] == 1 }.pack("s>*")
+
+    def formats = [[4, 5, 6, 7, 0x54].sample(random: random), [0, 1, 4, 0x1f].sample(random: random)]
+
+    # Returns the subtable, and what it says about a pair: a number, or nil when the next subtable decides.
+    def pairs_of_glyphs
+      sets = (1..30).to_a.sample(6, random: random).sort.to_h { |left| [left, (1..30).to_a.sample(5, random: random).sort.to_h { |right| [right, random.rand(-300..300)] }] }
+      first, second = formats
+      bodies = sets.values.map { |set| [set.length].pack("n") + set.map { |right, move| [right].pack("n") + value(first, move) + value(second, 77) }.join }
+      table = with_offsets([coverage(sets.keys), *bodies], 10 + sets.length * 2) { |offset, *others| [1, offset, first, second, sets.length, *others].pack("n*") }
+      [table, ->(left, right) { sets.dig(left, right) }]
+    end
+
+    def pairs_of_classes
+      lefts, rights = Array.new(2) { (1..30).to_a.sample(12, random: random).to_h { |glyph| [glyph, random.rand(1..3)] } }
+      covered = (lefts.keys + (1..30).to_a.sample(3, random: random)).uniq.sort
+      moves = Array.new(4) { Array.new(4) { [0, random.rand(-300..300)].sample(random: random) } }
+      first, second = formats
+      records = moves.flatten.map { |move| value(first, move) + value(second, 77) }.join
+      table = with_offsets([coverage(covered), classes(lefts), classes(rights)], 16 + records.bytesize) { |offsets| [2, offsets[0], first, second, *offsets.drop(1), 4, 4].pack("n*") + records }
+      [table, ->(left, right) { moves[lefts.fetch(left, 0)][rights.fetch(right, 0)] if covered.include?(left) }]
+    end
+
+    def lookup(tables, extension)
+      tables = tables.map { |table| [1, 2, 8].pack("n2N") + table } if extension
+      with_offsets(tables, 6 + tables.length * 2) { |offsets| [extension ? 9 : 2, 0, tables.length, *offsets].pack("n*") }
+    end
+
+    it "move the second glyph of a pair, from the first lookup that moves it" do
+      8.times do
+        lookups = Array.new(4) { |index| [Array.new(random.rand(1..3)) { random.rand(2).zero? ? pairs_of_glyphs : pairs_of_classes }, index.odd?] }
+        # Another feature uses the first lookup, and two features for kerning the others, in any order.
+        used = { "case" => [0], "kern" => [3, 1], "mark" => [0], "kern " => [2, 1] }.map { |tag, numbers| [tag[0, 4], [0, numbers.length, *numbers].pack("n*")] }
+        features = with_offsets(used.map(&:last), 2 + used.length * 6) { |offsets| [used.length].pack("n") + used.zip(offsets).map { |(tag, _), offset| [tag, offset].pack("a4n") }.join }
+        list = lookups.map { |tables, extension| lookup(tables.map(&:first), extension) }
+        list = with_offsets(list, 2 + list.length * 2) { |offsets| [list.length, *offsets].pack("n*") }
+        font = load_font(GPOS: with_offsets([features, list], 10) { |offsets| [1, 0, 0, *offsets].pack("n5") })
+
+        (1..31).to_a.product((1..31).to_a).each do |left, right|
+          wanted = lookups.drop(1).lazy.map { |tables, _| tables.lazy.map { |_, rule| rule.call(left, right) }.reject(&:nil?).first }.find { |move| move&.nonzero? } || 0
+          expect(font.kerning([64 + left].pack("U"), [64 + right].pack("U"))).to eq(wanted), "#{left} #{right}"
+        end
+      end
+    end
+
+    it "move glyphs by the pairs of all horizontal parts of a kern table" do
+      # Vertical parts, minimums, parts across the line, and other forms do not count.
+      parts = [[1, [[1, 2, -30], [2, 3, 40]]], [0, [[1, 3, 9]]], [3, [[1, 4, 9]]], [5, [[1, 5, 9]]], [0x201, [[1, 6, 9]]], [1, [[3, 1, -50]]]]
+      windows = parts.map { |coverage, pairs| [0, 14 + pairs.length * 6, coverage, pairs.length, 0, 0, 0].pack("n7") + pairs.flatten.pack("n2s>" * pairs.length) }
+      apple = parts.map { |coverage, pairs| [16 + pairs.length * 6, { 1 => 0, 0 => 0x8000, 3 => 0x4000, 5 => 0x2000, 0x201 => 2 }.fetch(coverage), 0, pairs.length, 0, 0, 0].pack("Nn6") + pairs.flatten.pack("n2s>" * pairs.length) }
+      [[0, parts.length].pack("n2") + windows.join, [0x10000, parts.length].pack("N2") + apple.join].each do |table|
+        font = load_font(kern: table)
+        moves = (1..6).to_a.product((1..6).to_a).to_h { |left, right| [[left, right], font.kerning([64 + left].pack("U"), [64 + right].pack("U"))] }
+        expect(moves.reject { |_, move| move.zero? }).to eq([1, 2] => -30, [2, 3] => 40, [3, 1] => -50)
+      end
+    end
+  end
+
+  describe "for the styles of a variable font" do
+    def axes_of_font = { "wght" => [100, 400, 900], "wdth" => [50, 100, 200] }
+
+    def fvar = [1, 0, 16, 2, 2, 20, 0, 12].pack("n8") + axes_of_font.map { |tag, values| [tag, *values.map { |value| value << 16 }, 0, 256].pack("a4N3n2") }.join
+
+    # From -1 at the minimum to 1 at the maximum.
+    def place(axes)
+      axes_of_font.map { |tag, (low, middle, high)| axes.fetch(tag, middle).then { |value| ((value - middle) / (value < middle ? middle - low : high - middle).to_f * 16_384).round / 16_384.0 } }
+    end
+
+    def fixed(numbers) = numbers.map { |number| (number * 16_384).round }.pack("s>*")
+
+    # The first, highest, and last place of a change on each axis, also in forms that do not count.
+    def region
+      Array.new(2) do
+        peak = [0, 1, -1, 0.5, -0.25].sample(random: random)
+        case random.rand(4)
+        when 0 then [-1, peak, 1]
+        when 1 then [peak - 0.25, peak, peak + 0.25].map { |number| number.clamp(-1, 1) }
+        when 2 then [0.75, peak, 0.25]
+        else [[peak, 0].min, peak, [peak, 0].max]
+        end
+      end
+    end
+
+    def strength(region, place)
+      region.zip(place).reduce(1.0) do |product, ((first, peak, last), value)|
+        next product if peak.zero? || first > peak || peak > last || (first.negative? && last.positive?) || value == peak
+        next 0.0 if value <= first || value >= last
+
+        product * (value < peak ? (value - first) / (peak - first) : (last - value) / (last - peak))
+      end
+    end
+
+    def positions = [{ "wght" => 400 }, { "wght" => 900, "wdth" => 200 }, { "wght" => 100 }, { "wght" => 650, "wdth" => 75 }, { "wdth" => 163.5, "wght" => 333 }]
+
+    # Numbers of points as steps in one or two bytes, and movements as nothing, one, or two bytes.
+    def packed_points(numbers)
+      steps = [0, *numbers].each_cons(2).map { |one, other| other - one }
+      count = numbers.length > 127 ? [numbers.length | 0x8000].pack("n") : [numbers.length].pack("C")
+      count + steps.each_slice(50).map { |run| run.max > 255 || random.rand(2).zero? ? [run.length - 1 | 128, *run].pack("Cn*") : [run.length - 1, *run].pack("C*") }.join
+    end
+
+    def packed_moves(moves)
+      moves.chunk_while { |one, other| one.zero? == other.zero? && one.abs / 128 == other.abs / 128 }.flat_map { |run| run.each_slice(64).to_a }.map do |run|
+        next [run.length - 1 | 128].pack("C") if run.all?(&:zero?)
+
+        run.all? { |move| move.between?(-128, 127) } ? [run.length - 1, *run].pack("Cc*") : [run.length - 1 | 64, *run].pack("Cs>*")
+      end.join
+    end
+
+    # Points without a movement of their own follow the listed ones next to them on the contour.
+    def follow(points, contours, listed)
+      contours.each_with_object(listed.dup) do |contour, all|
+        known = contour.select { |number| listed.key?(number) }
+        next if known.empty?
+
+        (contour - known).each do |number|
+          before = known.select { |other| other < number }.max || known.max
+          after = known.select { |other| other > number }.min || known.min
+          all[number] = [0, 1].map do |axis|
+            (low, low_move), (high, high_move) = [before, after].map { |other| [points[other][axis], listed[other][axis]] }.sort
+            value = points[number][axis]
+            next low_move == high_move ? low_move : 0 if low == high
+            next low_move if value <= low
+            next high_move if value >= high
+
+            low_move + ((high_move - low_move) * (value - low) / (high - low).to_f)
+          end
+        end
+      end
+    end
+
+    # Two rows of points, so far apart that none of them ever lies on the line between its neighbors.
+    def zigzag(count, top) = Array.new(count) { |index| [index * 6 + random.rand(3), (index.odd? ? top : top - 5000) + random.rand(20)] }
+
+    it "move the points and the width of a glyph" do
+      [4, 9, 150].each_with_index do |count, round|
+        contours = [(0...count).to_a, (count...count + 5).to_a]
+        points = zigzag(count, 4000) + zigzag(5, 3000)
+        total = points.length + 4
+        shared_peaks = [[1.0, 0.0], [0.0, -1.0], [0.5, 1.0]]
+        shared = (0...total).to_a.sample([total / 2, 130].min + round, random: random).sort
+        changes = Array.new(6) do |index|
+          around = region
+          # Without a region of its own, a change goes from the default to its highest place, which many glyphs can share.
+          own = index % 3 != 0
+          around = shared_peaks[index / 2].map { |peak| [[peak, 0].min, peak, [peak, 0].max] } unless own
+          around = around.map { |_, peak, _| [[peak, 0].min, peak, [peak, 0].max] } if index == 1
+          numbers = [nil, shared, (0...total).to_a.sample(random.rand(1..total), random: random).sort][index % 3]
+          moves = (numbers || (0...total).to_a).to_h { |number| [number, Array.new(2) { [0, random.rand(-100..100), random.rand(-400..400)].sample(random: random) }] }
+          [around, own ? nil : index / 2, index == 1 ? false : own, numbers, moves]
+        end
+        data = changes.map do |_, _, _, numbers, moves|
+          (numbers == shared ? "" : numbers ? packed_points(numbers) : "\0") + moves.values.transpose.map { |values| packed_moves(values) }.join
+        end
+        heads = changes.zip(data).map do |(around, common, between, numbers, _), body|
+          flags = (common || 0x8000) | (between ? 0x4000 : 0) | (numbers == shared ? 0 : 0x2000)
+          [body.bytesize, flags].pack("n2") + (common ? "" : fixed(around.map { |_, peak, _| peak })) + (between ? fixed(around.map(&:first)) + fixed(around.map(&:last)) : "")
+        end.join
+        variations = [changes.length | 0x8000, 4 + heads.bytesize].pack("n2") + heads + packed_points(shared) + data.join
+        variations += "\0" if variations.bytesize.odd?
+        peaks = fixed(shared_peaks.flatten)
+        long = round.odd?
+        offsets = [0, 0, variations.bytesize, variations.bytesize]
+        offsets = long ? offsets.pack("N*") : offsets.map { |offset| offset / 2 }.pack("n*")
+        gvar = [1, 0, 2, 3, 20 + offsets.bytesize, 3, long ? 1 : 0, 20 + offsets.bytesize + peaks.bytesize].pack("n4Nn2N") + offsets + peaks + variations
+
+        steps = points.transpose.map { |values| [values[0], *values.each_cons(2).map { |one, other| other - one }].pack("s>*") }
+        glyph = [2, *points.transpose.map(&:minmax).transpose.flatten].pack("s>5") + [count - 1, count + 4, 0].pack("n3") + "\1" * points.length + steps.join
+        glyph += "\0" if glyph.bytesize.odd?
+        left = points.map(&:first).min
+        positions.each do |axes|
+          font = load_font(axes: axes, fvar: fvar, gvar: gvar, glyf: glyph, loca: [0, 0, *[glyph.bytesize] * 39].pack("N*"), hmtx: [900, 0, 900, left].pack("n4") + [500, 0].pack("n2") * 38)
+          moved = Array.new(total) { [0, 0] }
+          changes.each do |around, _, _, _, moves|
+            strength = strength(around, place(axes))
+            all = follow(points, contours, moves)
+            moved = moved.each_with_index.map { |sum, number| sum.zip(all.fetch(number, [0, 0])).map { |a, b| a + (b * strength) } }
+          end
+          origin = moved[points.length][0]
+          wanted = points.zip(moved).map { |(x, y), (dx, dy)| [x + dx - origin, y + dy] }
+          drawn = font.draw(Glyphic::Contours.new, 0, 0, "A").to_a
+          expect(drawn.map(&:length)).to eq([count, 5])
+          expect(drawn.flatten.zip(wanted.flat_map { |x, y| [x, font.ascent - y] }).map { |a, b| (a - b).abs }.max).to be < 0.001
+          expect(font.glyph("A").advance).to eq((900 + moved[points.length + 1][0] - origin).round)
+        end
+      end
+    end
+
+    # Changes for places in lists. Each list names the regions of its columns, and its first columns can hold larger numbers.
+    def store(regions, lists)
+      bodies = lists.map do |list|
+        large = list[:large] ? "l>" : "s>"
+        small = list[:large] ? "s>" : "c"
+        rows = list[:rows].map { |row| row.first(list[:words]).pack("#{large}*") + row.drop(list[:words]).pack("#{small}*") }
+        [rows.length, list[:words] | (list[:large] ? 0x8000 : 0), list[:regions].length, *list[:regions]].pack("n*") + rows.join
+      end
+      with_offsets([[2, regions.length].pack("n2") + regions.map { |around| fixed(around.flatten) }.join, *bodies], 8 + lists.length * 4) do |first, *offsets|
+        [1, first, lists.length, *offsets].pack("nNnN*")
+      end
+    end
+
+    def some_lists(rows)
+      [[false, 1], [true, 2], [false, 0], [true, 0], [false, 3]].map do |large, words|
+        regions = (0..4).to_a.sample(3, random: random)
+        limits = Array.new(3) { |column| [large, column < words] }.map { |big, word| big ? (word ? 70_000 : 300) : (word ? 300 : 120) }
+        { large: large, words: words, regions: regions, rows: Array.new(rows) { limits.map { |limit| random.rand(-limit..limit) } } }
+      end
+    end
+
+    def change(regions, list, row, axes) = list[:regions].zip(list[:rows][row]).sum { |region, move| strength(regions[region], place(axes)) * move }
+
+    # The smallest possible CFF2 table, for fonts whose advance widths matter.
+    def empty_cff2(glyphs = 40)
+      strings = [glyphs, 1].pack("NC") + "\1" * (glyphs + 1)
+      top = [29, 30, 17, 29, 30 + strings.bytesize, 12, 36].pack("CNCCNC2")
+      [2, 0, 5, top.bytesize].pack("C3n") + top.ljust(21, "\0") + "\0" * 4 + strings + [1, 1, 1, 4, 139, 139, 18].pack("NC6")
+    end
+
+    it "change the widths of glyphs by the numbers in a list, or by a map" do
+      regions = Array.new(5) { region }
+      lists = some_lists(40).map { |list| { **list, rows: list[:rows].map { |row| row.map { |move| move % 400 } }, words: 3 } }
+      data = store(regions, lists)
+      maps = [nil, [0, 1, 7], [1, 1, 6], [0, 2, 11], [1, 4, 16]].map do |form, size, bits|
+        next unless form
+
+        # The last entry counts for all glyphs behind it, and a pair of the largest numbers for no change.
+        entries = Array.new(30) { |glyph| [glyph % (size == 1 ? 2 : 5), (glyph * 7) % 40] }
+        entries[4] = [0xffff, 0xffff] if size == 4
+        [entries, [form, size - 1 << 4 | bits - 1].pack("C2") + [entries.length].pack(form.zero? ? "n" : "N") + entries.map { |list, row| [list << bits | row].pack("N")[-size..] }.join]
+      end
+      maps.zip(positions).each do |(entries, map), axes|
+        font = load_font(axes: axes, fvar: fvar, glyf: nil, loca: nil, CFF2: empty_cff2, HVAR: [1, 0, 20, map ? 20 + data.bytesize : 0, 0, 0].pack("n2N4") + data + map.to_s)
+        wanted = (1..39).map do |glyph|
+          list, row = entries ? entries[[glyph, 29].min] : [0, glyph]
+          (500 + (list == 0xffff ? 0 : change(regions, lists[list], row, axes))).round
+        end
+        expect((1..39).map { |glyph| font.glyph([64 + glyph].pack("U")).advance }).to eq(wanted)
+      end
+    end
+
+    it "go through the places that an avar table gives them" do
+      # From a place on the axis to another one. The second axis is not in the table.
+      bends = [[-1, -1], [-0.5, -0.75], [0, 0], [0.25, 0.75], [0.5, 0.8], [1, 1]]
+      avar = [1, 0, 0, 1, bends.length].pack("n5") + fixed(bends.flatten)
+      around = [[[0, 1, 1], [0, 0, 0]], [[-1, -1, 0], [0, 0, 0]], [[0, 0, 0], [0, 1, 1]]]
+      list = { large: false, words: 3, regions: [0, 1, 2], rows: [[10_000, 5000, 1000]] * 40 }
+      { 400 => 0, 525 => 7500, 650 => 8000, 900 => 10_000, 775 => 9000, 462.5 => 3750, 250 => 3750, 100 => 5000, 325 => 1875 }.each do |weight, wanted|
+        font = load_font(axes: { wght: weight, wdth: 150 }, fvar: fvar, avar: avar, glyf: nil, loca: nil, CFF2: empty_cff2, HVAR: [1, 0, 20, 0, 0, 0].pack("n2N4") + store(around, [list]))
+        expect(font.glyph("A").advance).to be_within(1).of(500 + 500 + wanted), weight.to_s
+      end
+    end
+
+    def index(items)
+      size = [2, 3, 4].sample(random: random)
+      offsets = items.each_with_object([1]) { |item, all| all << all.last + item.bytesize }
+      [items.length].pack("N") + (items.empty? ? "" : [size].pack("C") + offsets.map { |offset| [offset].pack("N")[-size..] }.join) + items.join
+    end
+
+    def number(value)
+      return [255, (value * 65_536).round].pack("Cl>") unless value.to_i == value
+      return [value + 139].pack("C") if value.abs <= 107
+
+      value.abs <= 1131 ? [(value.positive? ? 247 : 251) + (value.abs - 108 >> 8), value.abs - 108 & 255].pack("C2") : [28, value].pack("Cs>")
+    end
+
+    it "blend the outlines of CFF2 glyphs with the data and the subroutines of their part of the font" do
+      regions = Array.new(5) { region }
+      lists = some_lists(1)
+      # Two values, two that change, and then what is added to them for each region.
+      line = lambda do |values, moves, operator|
+        values.map { |value| number(value) }.join + moves.flatten.map { |move| number(move) }.join + number(moves.length) + [16, operator].pack("C2")
+      end
+      pick = Array.new(40) { random.rand(3) }
+      defaults = [0, 3, 1]
+      glyphs = Array.new(40) do |glyph|
+        own = glyph % 4 == 3 ? 4 : nil
+        start, corner = [700, 5000].map { |limit| Array.new(2) { random.rand(-limit..limit) } }
+        moves, others = Array.new(2) { Array.new(2) { Array.new(3) { random.rand(-900..900) } } }
+        { list: own || defaults[pick[glyph]], start: start, moves: moves, corner: [corner[0], corner[1] + 0.25], others: others,
+          code: (own ? number(own) + "\x0f".b : "") + line.call(start, moves, 21) + line.call([5, 3000, *[corner[0], corner[1] + 0.25]], others, 5) + number(-107) + "\x0a".b + number(-107) + "\x1d".b }
+      end
+      # Each part has a subroutine for a step to the right, and the font has one for a step down.
+      steps = [2000, 2500, 3100]
+      privates = steps.zip(defaults).map do |step, list|
+        head = number(list) + "\x16".b
+        head + number(head.bytesize + 2) + "\x13".b + index([number(step) + "\x06".b])
+      end
+      ranges = pick.each_with_index.chunk_while { |(one, _), (other, _)| one == other }.map { |run| run.first.reverse }
+      selects = [[0, *pick].pack("C*"), [3, ranges.length, *ranges.flatten, 40].pack("Cn#{"nC" * ranges.length}n"), [4, ranges.length, *ranges.flatten, 40].pack("CN#{"Nn" * ranges.length}N")]
+      variations = store(regions, lists).then { |data| [data.bytesize].pack("n") + data }
+
+      selects.zip(positions.rotate(1)).each do |select, axes|
+        shared = index([number(-1500) + "\x07".b])
+        parts = [index(glyphs.map { |glyph| glyph[:code] }), select, variations, *privates]
+        head = 5 + 26 + shared.bytesize
+        offsets = parts.each_with_object([head]) { |part, all| all << all.last + part.bytesize }
+        # The private data ends before its subroutines, which follow it.
+        fonts = index(privates.each_with_index.map { |data, part| [29, data.index("\x13".b) + 1, 29, offsets[3 + part], 18].pack("CNCNC") })
+        top = [29, offsets[0], 17, 29, offsets[1], 12, 37, 29, offsets[2], 24, 29, offsets.last, 12, 36].pack("CNCCNC2CNCCNC2")
+        table = [2, 0, 5, 26].pack("C3n") + top + shared + parts.join + fonts
+        font = load_font(axes: axes, fvar: fvar, glyf: nil, loca: nil, CFF2: table)
+        glyphs.each_with_index.drop(1).each do |glyph, number|
+          strengths = lists[glyph[:list]][:regions].map { |region| strength(regions[region], place(axes)) }
+          x, y = glyph[:start].zip(glyph[:moves]).map { |value, moves| value + moves.zip(strengths).sum { |move, strength| move * strength } }
+          across, down = glyph[:corner].zip(glyph[:others]).map { |value, moves| value + moves.zip(strengths).sum { |move, strength| move * strength } }
+          points = [[x, y], [x + 5, y + 3000]]
+          points << [points.last[0] + across, points.last[1] + down]
+          points << [points.last[0] + steps[pick[number]], points.last[1]]
+          points << [points.last[0], points.last[1] - 1500]
+          drawn = font.draw(Glyphic::Contours.new, 0, 0, [64 + number].pack("U")).to_a
+          expect(drawn.length).to eq(1)
+          expect(drawn[0].flatten.zip(points.flat_map { |left, top| [left, font.ascent - top] }).map { |one, other| (one - other).abs }.max).to be < 0.001
+        end
+      end
+    end
+
+  end
+end
