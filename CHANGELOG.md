@@ -4,6 +4,7 @@
 
 - Print errors of the command also with `RUBYOPT=-W0`, which turns warnings off.
 - Pair the angle brackets `U+2329` and `U+232A` in lines from right to left. The order of characters now agrees with all tests of Unicode for text without control characters.
+- Explain arguments of `draw` in the wrong order, such as the text before its position.
 - Catch `Glyphic::UnsupportedError` with `rescue Glyphic::Error` too. It is still a kind of `ArgumentError`.
 
 ## [0.8.0] - 2026-12-28

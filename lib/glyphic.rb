@@ -981,6 +981,8 @@ module Glyphic
 
     # Each line starts at x, ends there with align: :right, or has its middle there with :center.
     def draw(font, target, x, y, text, color:, align: :left, baseline: false, line_spacing: 1.0, **options)
+      raise ArgumentError, "draw needs an image, x, y, and a text, got #{x.inspect} as x" unless x.is_a?(Numeric)
+
       lines = Layout.paragraphs(text, font).flatten.each_with_index.map do |line, index|
         [line, x + indent(align, -Layout.width(line, font)), (font.line_height * line_spacing * index).round]
       end

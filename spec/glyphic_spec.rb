@@ -4,6 +4,11 @@ require "open3"
 require "tmpdir"
 
 RSpec.describe Glyphic do
+  it "explains arguments of draw in the wrong order" do
+    image = Tessel::Image.new(20, 20)
+    expect { Glyphic.default.draw(image, "Hi", 2, 3) }.to raise_error(ArgumentError, 'draw needs an image, x, y, and a text, got "Hi" as x')
+  end
+
   it "catches all of its errors by their base class" do
     [Glyphic::UnsupportedError].each do |kind|
       caught = begin
