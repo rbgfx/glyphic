@@ -1294,6 +1294,13 @@ RSpec.describe Glyphic do
       }.each { |text, line| expect(drawn(text)).to eq([line]) }
     end
 
+    it "pairs brackets that Unicode has twice" do
+      expect(drawn("\u05D0 a\u2329b\u3009")).to eq(["a\u2329b\u3009 \u05D0"])
+      expect(drawn("\u05D0 \u2329\u05D1\u232A")).to eq(["\u2329\u05D1\u232A \u05D0"])
+      # A line with 64 open brackets has no pairs.
+      expect(drawn("\u05D0 #{"(" * 63}a(b)")).to eq(["(a(b#{")" * 63} \u05D0"])
+    end
+
     it "breaks lines before it turns them, by the direction of the paragraph" do
       expect(drawn("\u05D0\u05D0 ab \u05D1\u05D1", width: 30, wrap: :word)).to eq(["ab \u05D0\u05D0", "\u05D1\u05D1"])
       expect(drawn("\u05D0\u05D0\nab \u05D1!", max_lines: 2)).to eq(["\u05D0\u05D0", "ab \u05D1!"])

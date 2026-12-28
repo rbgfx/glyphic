@@ -23,7 +23,7 @@ module Glyphic
       [:right, ANY],
       [:left, /[\u200E\p{L}\p{Nd}\p{Nl}\p{Mc}]/]
     ].freeze
-    BRACKETS = %w[() [] {} «» ‹› <> ≤≥ （） ［］ ｛｝ ＜＞ 「」 『』 【】 〈〉 《》 〔〕 ⟨⟩].to_h(&:chars).freeze
+    BRACKETS = %W[() [] {} «» ‹› <> ≤≥ （） ［］ ｛｝ ＜＞ 「」 『』 【】 〈〉 《》 〔〕 ⟨⟩ \u2329\u232A].to_h(&:chars).freeze
     MIRRORED = BRACKETS.merge(BRACKETS.invert).freeze
     # Quotation marks and signs change their direction, but do not hold text together.
     PAIRS = BRACKETS.except("«", "‹", "<", "≤", "＜").freeze
@@ -151,7 +151,12 @@ module Glyphic
       characters.each_with_index.with_object([]) do |(character, index), pairs|
         next unless types[index] == :neutral
 
+        # Unicode has these brackets twice, and one can close the other.
+        character = character.tr("\u2329\u232A", "\u3008\u3009")
         if PAIRS.key?(character)
+          # Unicode ignores all brackets of such a line.
+          return [] if open.length == 63
+
           open << [PAIRS[character], index]
         elsif (position = open.rindex { |closing, _| closing == character })
           pairs << [open[position][1], index]

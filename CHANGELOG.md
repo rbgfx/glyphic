@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Print errors of the command also with `RUBYOPT=-W0`, which turns warnings off.
+- Pair the angle brackets `U+2329` and `U+232A` in lines from right to left. The order of characters now agrees with all tests of Unicode for text without control characters.
 
 ## [0.8.0] - 2026-12-28
 
