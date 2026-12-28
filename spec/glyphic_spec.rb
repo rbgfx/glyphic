@@ -882,6 +882,19 @@ RSpec.describe Glyphic do
       expect(Glyphic.system_fonts(text: "Aあ")).not_to include("Spec Sans Bold")
     end
 
+    it "prefers an upright face to an italic one, then the regular weight, and then the regular width" do
+      # The other bits of the style stand for bold, an underline, and more.
+      better_first = [[400, 3, 0], [300, 5, 0], [600, 5, 32], [600, 7, 0], [400, 5, 1]]
+      pairs = better_first.each_cons(2).flat_map { |better, worse| [{ better => 100, worse => 200 }, { worse => 200, better => 100 }] }
+      pairs.each_with_index do |pair, number|
+        pair.each_with_index do |((weight, width, style), advance), index|
+          table = [0, 0, weight, width].pack("n4") + "\xFF".b * 54 + [style].pack("n")
+          File.binwrite("#{fonts}/#{number}#{index}.ttf", face("Pair #{number}", "Face #{number} #{index}", advance: advance, "OS/2": table))
+        end
+      end
+      expect(pairs.each_index.map { |number| advance("Pair #{number}", size: 1024) }).to eq([100] * 8)
+    end
+
     it "selects the face of a collection" do
       first = face("明朝", "明朝 Light", advance: 100, weight: 300, base: 20)
       second = face("明朝", "明朝 Regular", advance: 200, base: 20 + first.bytesize)
@@ -1540,12 +1553,12 @@ RSpec.describe Glyphic do
       post = ->(version, numbers, names) { [version].pack("N") + "\0".b * 28 + [3, *numbers].pack("n*") + names.map { |name| [name.length].pack("C") + name }.join }
       names = ["other", "u2640.3", "u27A1.3"]
       { [0x20000, [0, 257, 259]] => 2, [0x20000, [0, 259, 257]] => 1, [0x20000, [259, 0, 260]] => 0, [0x30000, [0, 259, 257]] => nil, [0x20000, [1, 2, 257]] => nil }.each do |(version, numbers), glyph|
-        font = joined(text.codepoints, post: post.call(version, numbers, names), hmtx: [4096, 0, 1024, 0, 2048, 0].pack("n6"))
-        # Without the name, both characters keep their own glyphs.
-        expect(font.text_width(text)).to eq({ 0 => 32, 1 => 8, 2 => 16, nil => 24 }.fetch(glyph)), "#{version} #{numbers}"
+        font = joined(text.codepoints, post: post.call(version, numbers, names), hmtx: [4096, 0, 1024, 0, 3072, 0].pack("n6"))
+        # Without the name, both characters keep glyph 1.
+        expect(font.text_width(text)).to eq({ 0 => 32, 1 => 8, 2 => 24, nil => 16 }.fetch(glyph)), "#{version} #{numbers}"
       end
       arrow = "\u27A1\u{1F3FD}"
-      expect(joined(arrow.codepoints, post: post.call(0x20000, [0, 0, 260], names), hmtx: [0, 0, 1024, 0, 2048, 0].pack("n6")).text_width(arrow)).to eq(16)
+      expect(joined(arrow.codepoints, post: post.call(0x20000, [0, 0, 260], names), hmtx: [0, 0, 1024, 0, 3072, 0].pack("n6")).text_width(arrow)).to eq(24)
     end
 
     it "finds ligatures in all lookups" do
