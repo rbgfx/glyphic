@@ -1213,6 +1213,97 @@ RSpec.describe Glyphic do
                hhea: [1, 0, 1024, 0].pack("n2s>2") + "\0" * 26 + [glyphs.length + 1].pack("n"), hmtx: [1024, 0, *bearings].pack("ns>" * (glyphs.length + 1)), cmap: cmap, **options)
     end
 
+    # The parts of a line at a height that lie inside of the outline, where contours in the same direction add up.
+    def spans(contours, height)
+      crossings = contours.flat_map { |points| [*points, points.first].each_cons(2).filter_map { |(ax, ay), (bx, by)| [ax + (height - ay) * (bx - ax).fdiv(by - ay), by <=> ay] if (ay > height) != (by > height) } }
+      # Contours turn around the space between two crossings as often as the crossings before it say.
+      turns = 0
+      ends = crossings.sort.flat_map { |x, turn| before = turns; [(x if before.zero?), (x if (turns += turn).zero?)].compact }
+      ends.each_slice(2).to_a
+    end
+
+    def random_contours(random)
+      Array.new(random.rand(1..3)) do
+        left, bottom, width, height = Array.new(2) { random.rand(-700..700) } + Array.new(2) { random.rand(40..900) }
+        Array.new(random.rand(3..6)) { [left + random.rand(0..width), bottom + random.rand(0..height)] }
+      end
+    end
+
+    it "fill the pixels whose middle they cover, and one pixel of each thin part" do
+      random = Random.new(12)
+      60.times do
+        contours = random_contours(random)
+        # At these sizes, no edge lies exactly on the middle of a pixel, where it could go either way.
+        size = [27.7, 19.3, 41.9, 8.3].sample(random: random)
+        scale = size / 1024.0
+        (left, right), (bottom, top) = contours.flatten(1).transpose.map(&:minmax)
+        next if left == right || bottom == top
+
+        width, height = [((right - left) * scale).ceil, 1].max, [((top - bottom) * scale).ceil, 1].max
+        filled = Array.new(height) { [0] * width }
+        fill = lambda do |ranges, count, &set|
+          ranges.each do |from, to|
+            middles = (0...count).select { |place| place + 0.5 >= from && place + 0.5 < to }
+            (middles.empty? ? [((from + to) / 2).floor.clamp(0, count - 1)] : middles).each(&set)
+          end
+        end
+        height.times { |y| fill.call(spans(contours, top - (y + 0.5) / scale).map { |ends| ends.map { |x| (x - left) * scale } }, width) { |x| filled[y][x] = 255 } }
+        sideways = contours.map { |points| points.map { |x, y| [y, x] } }
+        width.times { |x| fill.call(spans(sideways, left + (x + 0.5) / scale).map { |ends| ends.map { |y| (top - y) * scale }.reverse }, height) { |y| filled[y][x] = 255 } }
+        glyph = load_glyphs(simple_glyph(contours), size: size).glyph("A")
+        expect([glyph.width, glyph.height, glyph.bearing_x, glyph.bearing_y]).to eq([width, height, (left * scale).floor, (top * scale).ceil])
+        expect(glyph.alpha.bytes.each_slice(width).to_a).to eq(filled)
+      end
+    end
+
+    it "cover each pixel by the part of eight lines that lies inside" do
+      random = Random.new(13)
+      40.times do
+        contours = random_contours(random)
+        size = [27.7, 19.3, 41.9, 8.3].sample(random: random)
+        scale = size / 1024.0
+        (left, right), (bottom, top) = contours.flatten(1).transpose.map(&:minmax)
+        left, right, bottom, top = (left * scale).floor, (right * scale).ceil, (bottom * scale).floor, (top * scale).ceil
+        glyph = load_glyphs(simple_glyph(contours), size: size, antialias: true).glyph("A")
+        width, height = [right - left, 1].max, [top - bottom, 1].max
+        expect([glyph.width, glyph.height, glyph.bearing_x, glyph.bearing_y]).to eq([width, height, left, top])
+        covered = Array.new(height) do |y|
+          parts = Array.new(8) { |line| spans(contours, (top - y - (line + 0.5) / 8) / scale) }.flatten(1)
+          Array.new(width) { |x| parts.sum { |from, to| ([to * scale - left, x + 1].min - [from * scale - left, x].max).clamp(0, 1) } * 255 / 8.0 }
+        end
+        glyph.alpha.bytes.zip(covered.flatten) { |one, other| expect(one).to be_within(0.51).of(other) }
+      end
+    end
+
+    it "stand at their bearing, also those that share the width of the last long entry" do
+      square = simple_glyph([[[7, 0], [7, 8], [15, 8], [15, 0]]])
+      metrics = ->(count, bytes) { { hhea: [1, 0, 900, -301].pack("n2s>2") + "\0" * 26 + [count].pack("n"), hmtx: bytes } }
+      font = load_glyphs(square, square, square, square, **metrics.call(2, [50, 0, 60, 1, 2, -3, 4].pack("ns>ns>*")))
+      expect(%w[A B C D].map { |character| font.glyph(character).to_h.values_at(:advance, :bearing_x, :width) }).to eq([[60, 1, 8], [60, 2, 8], [60, -3, 8], [60, 4, 8]])
+      expect([font.ascent, font.descent, font.line_height]).to eq([900, 301, 1201])
+      # Without a bearing, a glyph stays where its points are.
+      short = load_glyphs(square, square, **metrics.call(2, [50, 0, 60, 1].pack("n4")))
+      expect(%w[A B].map { |character| short.glyph(character).bearing_x }).to eq([1, 7])
+      half = load_glyphs(square, size: 511.5, **metrics.call(2, [50, 0, 60, 1].pack("n4")))
+      expect([half.ascent, half.descent, half.line_height]).to eq([450, 151, 600])
+    end
+
+    it "show a box for characters that the font does not have" do
+      box = simple_glyph([[[0, 0], [0, 9], [7, 9], [7, 0]], [[0.4, 0.4], [6.6, 0.4], [6.6, 8.6], [0.4, 8.6]].map { |point| point.map(&:round) }])
+      font = load_ttf(size: 1024, glyf: box, loca: [0, box.bytesize, box.bytesize, box.bytesize].pack("N4"))
+      missing = font.glyph("z")
+      expect([missing.width, missing.height, missing.alpha.bytes.uniq - [0, 255]]).to eq([7, 9, []])
+      expect(font.glyph("A").to_h.slice(:advance, :bearing_x, :bearing_y, :width, :height, :alpha)).to eq(advance: 1024, bearing_x: 0, bearing_y: 0, width: 0, height: 0, alpha: "")
+      # At a small size, the lines of the box have pixels all the same.
+      small = load_ttf(size: 300, glyf: box, loca: [0, box.bytesize, box.bytesize, box.bytesize].pack("N4")).glyph("z")
+      expect(small.alpha.bytes.uniq - [0, 255]).to eq([])
+    end
+
+    it "have 16 to 16384 units for the size of the font" do
+      { 16 => 64, 16_384 => 1 }.each { |units, width| expect(load_ttf(size: 16, units_per_em: units, hmtx: [units, 0].pack("n2") * 3).text_width("A")).to eq(16), width.to_s }
+      [15, 16_385].each { |units| expect { load_ttf(units_per_em: units) }.to raise_error(Glyphic::UnsupportedError, "invalid TrueType units per em") }
+    end
+
     it "leave out only points that lie on the line between their neighbors" do
       thin = ->(*points) { Glyphic::Contours.thin(points) }
       expect(thin.call([0, 0], [5, 0.005], [10, 0], [10, 10])).to eq([[0, 0], [10, 0], [10, 10]])
