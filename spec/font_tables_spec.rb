@@ -49,6 +49,13 @@ RSpec.describe "The tables of font files" do
     # The advance is the third number of a value, after the two of its place. Other numbers must not count.
     def value(format, advance) = 8.times.filter_map { |bit| bit == 2 ? advance : random.rand(1..99) if format[bit] == 1 }.pack("s>*")
 
+    # Pairs that move glyphs in other ways only.
+    def other_pairs
+      first = [1, 2, 3, 0x13].sample(random: random)
+      records = Array.new(16) { value(first, 0) }.join
+      [with_offsets([coverage([*1..30]), classes({ 1 => 1 }), classes({ 1 => 1 })], 16 + records.bytesize) { |offsets| [2, offsets[0], first, 0, *offsets.drop(1), 4, 4].pack("n*") + records }, ->(*) {}]
+    end
+
     def formats = [[4, 5, 6, 7, 0x54].sample(random: random), [0, 1, 4, 0x1f].sample(random: random)]
 
     # Returns the subtable, and what it says about a pair: a number, or nil when the next subtable decides.
@@ -61,13 +68,14 @@ RSpec.describe "The tables of font files" do
     end
 
     def pairs_of_classes
-      lefts, rights = Array.new(2) { (1..30).to_a.sample(12, random: random).to_h { |glyph| [glyph, random.rand(1..3)] } }
+      # Class 4 has no numbers.
+      lefts, rights = [3, 4].map { |most| (1..30).to_a.sample(12, random: random).to_h { |glyph| [glyph, random.rand(1..most)] } }
       covered = (lefts.keys + (1..30).to_a.sample(3, random: random)).uniq.sort
       moves = Array.new(4) { Array.new(4) { [0, random.rand(-300..300)].sample(random: random) } }
       first, second = formats
       records = moves.flatten.map { |move| value(first, move) + value(second, 77) }.join
       table = with_offsets([coverage(covered), classes(lefts), classes(rights)], 16 + records.bytesize) { |offsets| [2, offsets[0], first, second, *offsets.drop(1), 4, 4].pack("n*") + records }
-      [table, ->(left, right) { moves[lefts.fetch(left, 0)][rights.fetch(right, 0)] if covered.include?(left) }]
+      [table, ->(left, right) { moves[lefts.fetch(left, 0)][rights.fetch(right, 0)] if covered.include?(left) && right }]
     end
 
     def lookup(tables, extension)
@@ -77,7 +85,7 @@ RSpec.describe "The tables of font files" do
 
     it "move the second glyph of a pair, from the first lookup that moves it" do
       8.times do
-        lookups = Array.new(4) { |index| [Array.new(random.rand(1..3)) { random.rand(2).zero? ? pairs_of_glyphs : pairs_of_classes }, index.odd?] }
+        lookups = Array.new(4) { |index| [Array.new(random.rand(1..3)) { [-> { pairs_of_glyphs }, -> { pairs_of_classes }, -> { other_pairs }].sample(random: random).call }, index.odd?] }
         # Another feature uses the first lookup, and two features for kerning the others, in any order.
         used = { "case" => [0], "kern" => [3, 1], "mark" => [0], "kern " => [2, 1] }.map { |tag, numbers| [tag[0, 4], [0, numbers.length, *numbers].pack("n*")] }
         features = with_offsets(used.map(&:last), 2 + used.length * 6) { |offsets| [used.length].pack("n") + used.zip(offsets).map { |(tag, _), offset| [tag, offset].pack("a4n") }.join }
@@ -89,6 +97,8 @@ RSpec.describe "The tables of font files" do
           wanted = lookups.drop(1).lazy.map { |tables, _| tables.lazy.map { |_, rule| rule.call(left, right) }.reject(&:nil?).first }.find { |move| move&.nonzero? } || 0
           expect(font.kerning([64 + left].pack("U"), [64 + right].pack("U"))).to eq(wanted), "#{left} #{right}"
         end
+        # A character without a glyph has no pairs.
+        expect((1..31).flat_map { |left| [font.kerning([64 + left].pack("U"), "!"), font.kerning("!", [64 + left].pack("U"))] }.uniq).to eq([0])
       end
     end
 
@@ -102,6 +112,69 @@ RSpec.describe "The tables of font files" do
         moves = (1..6).to_a.product((1..6).to_a).to_h { |left, right| [[left, right], font.kerning([64 + left].pack("U"), [64 + right].pack("U"))] }
         expect(moves.reject { |_, move| move.zero? }).to eq([1, 2] => -30, [2, 3] => 40, [3, 1] => -50)
       end
+    end
+  end
+
+  describe "for characters" do
+    def cmap(*tables) = with_offsets(tables.map(&:last), 4 + tables.length * 8) { |offsets| [0, tables.length].pack("n2") + tables.zip(offsets).map { |(platform, encoding, _), offset| [platform, encoding, offset].pack("n2N") }.join }
+
+    def segments12(*groups) = [12, 0, 16 + groups.length * 12, 0, groups.length, *groups.flatten].pack("n2N*")
+
+    # Segments that add a number to each character.
+    def segments4(*segments)
+      first, last, move = segments.transpose
+      count = segments.length
+      [4, 16 + count * 8, 0, count * 2, 0, 0, 0, *last, 0, *first, *move.map { |number| number & 0xffff }, *[0] * count].pack("n*")
+    end
+
+    # The advance of each glyph is its number.
+    def numbers(font, *codepoints) = codepoints.map { |codepoint| [codepoint].pack("U").then { |character| font.glyph(character).advance if font.glyph?(character) } }
+
+    def load(*tables) = load_font(cmap: cmap(*tables), hmtx: (0...40).flat_map { |glyph| [glyph, 0] }.pack("n*"))
+
+    it "takes the first of the groups that overlap, from the first to the last character of Unicode" do
+      font = load([3, 10, segments12([0, 0, 9], [65, 70, 1], [68, 72, 20], [73, 74, 30], [0x10fffe, 0x110005, 11])])
+      expect(numbers(font, 0, *64..75, 0x10fffe, 0x10ffff)).to eq([9, nil, *1..6, 23, 24, 30, 31, nil, 11, 12])
+    end
+
+    it "prefers the table with all characters, then the one for Windows, then any for Unicode" do
+      tables = { [3, 10] => 1, [3, 1] => 2, [0, 3] => 3, [3, 0] => 4, [1, 1] => 5 }.map { |(platform, encoding), glyph| [platform, encoding, segments12([65, 65, glyph])] }
+      3.times { |left_out| expect(numbers(load(*tables.drop(left_out).reverse), 65)).to eq([left_out + 1]) }
+    end
+
+    it "leaves out the last character of the short form, which only ends the list" do
+      font = load([3, 1, segments4([65, 70, -60], [0xfffd, 0xffff, 40 - 0xffff])])
+      expect(numbers(font, 64, 65, 70, 71, 0xfffd, 0xfffe, 0xffff)).to eq([nil, 5, 10, nil, 38, 39, nil])
+    end
+  end
+
+  # Random sequences of emoji in two lookups, with and without a table for extensions.
+  it "join the glyphs of a sequence, by the first ligature that has all of them" do
+    6.times do |round|
+      ligatures = Array.new(2) do
+        (1..10).to_a.sample(4, random: random).sort.to_h do |first|
+          # Glyph 11 joins the others.
+          [first, Array.new(3) { [Array.new(random.rand(1..3)) { [11, random.rand(1..10)] }.flatten, random.rand(20..39)] }]
+        end
+      end
+      tables = ligatures.map do |sets|
+        bodies = sets.values.map { |set| with_offsets(set.map { |rest, glyph| [glyph, rest.length + 1, *rest].pack("n*") }, 2 + set.length * 2) { |offsets| [set.length, *offsets].pack("n*") } }
+        glyphs = sets.keys
+        cover = round.odd? ? [1, glyphs.length, *glyphs] : [2, glyphs.length, *glyphs.each_with_index.flat_map { |glyph, index| [glyph, glyph, index] }]
+        with_offsets([*bodies, cover.pack("n*")], 6 + sets.length * 2) { |*offsets| offsets.flatten.then { |list| [1, list.last, sets.length, *list[0...-1]].pack("n*") } }
+      end
+      lookups = tables.each_with_index.map do |table, index|
+        table = [1, 4, 8].pack("n2N") + table if index == round % 3
+        [index == round % 3 ? 7 : 4, 0, 1, 8].pack("n4") + table
+      end
+      list = with_offsets(lookups, 2 + lookups.length * 2) { |offsets| [lookups.length, *offsets].pack("n*") }
+      font = load_font(GSUB: [1, 0, 0, 0, 10].pack("n5") + list, sbix: [1, 0, 1, 12, 8, 72, *[168] * 41].pack("n2N2n2N*"), hmtx: (0...40).flat_map { |glyph| [glyph, 0] }.pack("n*"),
+                       cmap: [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 40, 0, 2, 0x200D, 0x200D, 11, 0x1F600, 0x1F609, 1].pack("n2N*"))
+      ligatures.each { |sets| sets.each { |first, set| set.each do |rest, _|
+        glyphs = [first, *rest]
+        wanted = ligatures.lazy.filter_map { |all| all[first]&.assoc(rest)&.last }.first
+        expect(font.text_width(glyphs.map { |glyph| glyph == 11 ? 0x200D : 0x1F5FF + glyph }.pack("U*"))).to eq(wanted)
+      end } }
     end
   end
 

@@ -263,6 +263,9 @@ RSpec.describe Glyphic do
     expect(rows.call("e\u0301".unicode_normalize)).to eq(rows.call("é"))
     expect(font.glyph("é").runs.first(4)).to eq([[3, 3, 0], [2, 2, 1], [1, 3, 2], [0, 0, 3]])
     expect(rows.call("Ç")).to eq([*rows.call("C"), "..#.."])
+    # A capital letter gives up two of its rows for the accent.
+    expect(rows.call("É")).to eq(%w[...#. ..#.. ##### #.... ####. #.... #####])
+    expect(rows.call("Ñ").drop(2)).to eq(%w[#...# ##..# #.#.# #..## #...#])
   end
 
   it "breaks a line after a hyphen or a slash between letters, but not in dates, options, and numbers" do
@@ -382,6 +385,8 @@ RSpec.describe Glyphic do
     expect(font.kerning("B", "A")).to eq(0)
     expect(font.kerning("A", "?")).to eq(0)
     expect(font.measure("AB")).to eq([15, 10])
+    # Without a feature for kerning, the older table counts.
+    expect(load_ttf(kern: kern, GPOS: gpos([2, glyph_pairs]).sub("kern", "mark")).kerning("A", "B")).to eq(-10)
   end
 
   it "applies kerning between glyph classes in a GPOS extension lookup" do
@@ -1208,6 +1213,16 @@ RSpec.describe Glyphic do
                hhea: [1, 0, 1024, 0].pack("n2s>2") + "\0" * 26 + [glyphs.length + 1].pack("n"), hmtx: [1024, 0, *bearings].pack("ns>" * (glyphs.length + 1)), cmap: cmap, **options)
     end
 
+    it "leave out only points that lie on the line between their neighbors" do
+      thin = ->(*points) { Glyphic::Contours.thin(points) }
+      expect(thin.call([0, 0], [5, 0.005], [10, 0], [10, 10])).to eq([[0, 0], [10, 0], [10, 10]])
+      expect(thin.call([0, 0], [5, 0.02], [10, 0], [10, 10]).length).to eq(4)
+      # A tip beyond the next point counts by its distance from that point, or from the last one if both are the same.
+      expect(thin.call([100, 100], [110.005, 100], [110, 100], [100, 90])).to eq([[100, 100], [110, 100], [100, 90]])
+      expect(thin.call([100, 100], [110.02, 100], [110, 100], [100, 90]).length).to eq(4)
+      expect(thin.call([100, 100], [100, 103], [100, 100], [90, 100]).length).to eq(4)
+    end
+
     it "are read from the long and the short form of the points" do
       contours = [[[-20, 5], [-20, 45], [30, 45], [30, 25], [10, 25], [10, 5]], [[40, 0], [40, 300], [345, 300], [345, 299], [41, 299], [41, 1]]]
       [{}, { short: true }, { short: true, instructions: "\1\2\3" }].each do |form|
@@ -1511,13 +1526,16 @@ RSpec.describe Glyphic do
       expect(rows(image)).to eq(rows(apart))
 
       # Each short number has the shape of its own characters.
-      groups = narrow.render_vertical("12\u304212\u3042!!")
-      parts = [["12", 0], ["\u3042", 10], ["12", 20], ["\u3042", 30], ["!!", 40]]
-      apart = Tessel::Image.new(10, 50)
+      groups = narrow.render_vertical("12\u304212\u3042!!\u30421")
+      parts = [["12", 0], ["\u3042", 10], ["12", 20], ["\u3042", 30], ["!!", 40], ["\u3042", 50], ["1", 60]]
+      apart = Tessel::Image.new(10, 70)
       parts.each { |text, y| narrow.draw_vertical(apart, 10, y, text) }
       expect(rows(groups)).to eq(rows(apart))
       expect(rows(narrow.render_vertical("!!"))).not_to eq(rows(narrow.render_vertical("12")))
       expect(narrow.measure_vertical("12".encode("US-ASCII"))).to eq([10, 10])
+      # Voicing marks join their letter where the font has the result.
+      voiced = Glyphic::Font.new({ 0x304B => narrow.glyph("a"), 0x304C => narrow.glyph("1") }, line_height: 10, ascent: 8)
+      expect(rows(voiced.render_vertical("\u304B\u3099"))).to eq(rows(voiced.render_vertical("\u304C")))
 
       # A column that is lower than the given height ends at its last character.
       expect(narrow.render_vertical("\u3042", height: 35, align: :bottom).height).to eq(10)
@@ -1527,7 +1545,11 @@ RSpec.describe Glyphic do
     end
 
     it "moves letters on their side as in a line" do
-      font = load_ttf(kern: [0, 1, 0, 20, 1, 1, 0, 0, 0, 1, 2].pack("n11") + [-512].pack("s>"))
+      kern = [0, 1, 0, 20, 1, 1, 0, 0, 0, 1, 2].pack("n11") + [-512].pack("s>")
+      font = load_ttf(kern: kern)
+      # Letters do not move towards upright characters.
+      mixed = load_ttf(kern: kern, cmap: [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 40, 0, 2, 0x41, 0x41, 1, 0x3042, 0x3042, 2].pack("n2N*"))
+      expect([mixed.text_width("A\u3042"), mixed.measure_vertical("A\u3042")[1]]).to eq([15, 20])
       expect(font.text_width("AB")).to eq(15)
       expect(font.measure_vertical("AB")).to eq([font.line_height, 15])
       expect(font.measure_vertical("A\u5B57B")).to eq([font.line_height, 20 + font.line_height])
@@ -1758,6 +1780,18 @@ RSpec.describe Glyphic do
       end
       arrow = "\u27A1\u{1F3FD}"
       expect(joined(arrow.codepoints, post: post.call(0x20000, [0, 0, 260], names), hmtx: [0, 0, 1024, 0, 3072, 0].pack("n6")).text_width(arrow)).to eq(24)
+    end
+
+    it "leaves a single character with a variation as it is, and reads names that are all of the standard ones" do
+      rocket = "\u{1F680}"
+      font = joined([0x1F680, 0xFE0F], **named("u1F680"))
+      expect(font.join_emoji("a#{rocket}\uFE0F")).to eq("a#{rocket}\uFE0F")
+      # A walking person that faces to the right.
+      walk = "\u{1F6B6}\u200D\u27A1\uFE0F"
+      expect(joined(walk.codepoints.uniq, **named("u1F6B6.0.u27A1")).text_width(walk)).to eq(8)
+      standard = joined([0x1F6B6, 0x27A1], post: [0x20000].pack("N") + "\0" * 28 + [3, 0, 1, 2].pack("n4"))
+      expect(standard.text_width("\u{1F6B6}")).to eq(8)
+      expect(standard.join_emoji(walk)).to eq(walk.delete("\u200D"))
     end
 
     it "finds ligatures in all lookups" do
