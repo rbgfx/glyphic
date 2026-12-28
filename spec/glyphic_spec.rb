@@ -660,6 +660,27 @@ RSpec.describe Glyphic do
     expect { load_ttf(glyph: glyph).glyph("A") }.to raise_error(Glyphic::UnsupportedError, /invalid TrueType/)
   end
 
+  it "reads character maps in the format for the first 65,536 characters" do
+    # The last number of a segment, its first one, what to add, and the distance to a list of glyphs.
+    segments = [[66, 65, -64, 0], [72, 70, -1, 6], [0x9001, 0x9000, 0x7001, 0], [0xffff, 0xffff, 1, 0]].transpose
+    format4 = [4, 0, 0, 8, 0, 0, 0, *segments[0], 0, *segments[1]].pack("n*") + segments[2].pack("s>*") + [*segments[3], 2, 0, 3].pack("n*")
+    format12 = ->(character) { [12, 0, 28, 0, 1, character, character, 1].pack("n2N6") }
+    map = lambda do |*tables|
+      offset = 4 + tables.length * 8
+      records = tables.map { |platform, encoding, data| [platform, encoding, offset].pack("n2N").tap { offset += data.bytesize } }
+      font = load_ttf(cmap: [0, tables.length].pack("n2") + records.join + tables.map(&:last).join, hmtx: [0, 0, 1024, 0, 2048, 0].pack("n6"))
+      [*65..72, 0x9000, 0x9001, 0x9002].filter_map { |code| [code, font.glyph([code].pack("U")).advance / 10] if font.glyph?([code].pack("U")) }.to_h
+    end
+
+    expected = { 65 => 1, 66 => 2, 70 => 1, 72 => 2, 0x9000 => 1, 0x9001 => 2 }
+    expect(map.call([3, 1, format4])).to eq(expected)
+    # A map for all of Unicode comes first, then one for Windows.
+    expect(map.call([0, 3, format12.call(67)], [1, 0, format12.call(68)], [3, 1, format4])).to eq(expected)
+    expect(map.call([3, 1, format4], [3, 10, format12.call(67)])).to eq(67 => 1)
+    expect(map.call([1, 0, format12.call(68)], [0, 3, format12.call(67)])).to eq(67 => 1)
+    expect(map.call([3, 1, [6, 0].pack("n2")])).to eq({})
+  end
+
   it "ignores character map ranges outside Unicode and the glyph table" do
     cmap = [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 28, 0, 1, 65, 0xffff_ffff, 1].pack("n2N6")
     font = load_ttf(cmap: cmap)
@@ -1251,6 +1272,26 @@ RSpec.describe Glyphic do
       expect(drawn("ab \u05D0\u05D1, \u05D2 (x)")).to eq(["ab \u05D2 ,\u05D1\u05D0 (x)"])
       expect(drawn("ab \u05D0 12.5%")).to eq(["ab 12.5% \u05D0"])
       expect(drawn("plain (text) 1, 2")).to eq(["plain (text) 1, 2"])
+    end
+
+    it "keeps the signs of a number with it, as the rules of Unicode tell" do
+      {
+        "\u05D0 1,234.5 \u05D1" => "\u05D1 1,234.5 \u05D0",
+        "\u05D0 1, 2 \u05D1" => "\u05D1 2 ,1 \u05D0",
+        "\u05D0 1+2 \u05D1" => "\u05D1 1+2 \u05D0",
+        "\u05D0 1++2 \u05D1" => "\u05D1 2++1 \u05D0",
+        "\u05D0 $50 \u05D1" => "\u05D1 $50 \u05D0",
+        "\u05D0 50%% \u05D1" => "\u05D1 50%% \u05D0",
+        "\u05D0 % \u05D1" => "\u05D1 % \u05D0",
+        "+1 \u05D0 2" => "2 \u05D0 1+",
+        "ab \u05D0 1,2 (3)" => "ab (3) 1,2 \u05D0",
+        "\u05D0 ab 1+2 " => " ab 1+2 \u05D0",
+        # Behind Arabic letters, only a separator belongs to a number.
+        "\u0627 1,2" => "1,2 \uFE8D",
+        "\u0627 1+2" => "2+1 \uFE8D",
+        "\u0627 50%" => "%50 \uFE8D",
+        "\u0627 \u0661\u066C\u0662" => "\u0661\u066C\u0662 \uFE8D"
+      }.each { |text, line| expect(drawn(text)).to eq([line]) }
     end
 
     it "breaks lines before it turns them, by the direction of the paragraph" do
