@@ -2,6 +2,7 @@
 
 require "tessel"
 require "weakref"
+require "zlib"
 
 require_relative "glyphic/version"
 require_relative "glyphic/cff"
@@ -834,12 +835,52 @@ module Glyphic
       return shared.__getobj__ if shared
 
       bytes = File.binread(path)
+      bytes = unwrap(bytes) if bytes.start_with?("wOFF")
       directory = bytes.start_with?("ttcf") ? collection_directory(bytes, index) : 0
       Reader.new(bytes, directory).tap { |reader| @readers = @readers.merge(key => WeakRef.new(reader)) }
     rescue WeakRef::RefError
       retry
     end
     private_class_method :reader
+
+    # A WOFF file holds the tables of a TrueType or OpenType font, each compressed on its own.
+    def unwrap(bytes)
+      raise UnsupportedError, "truncated WOFF font" if bytes.bytesize < 44
+
+      count = bytes.unpack1("n", offset: 12)
+      raise UnsupportedError, "truncated WOFF font" if bytes.bytesize < 44 + count * 20
+
+      offset = 12 + count * 16
+      tables = Array.new(count) do |index|
+        tag, start, packed, length, checksum = bytes.unpack("a4N4", offset: 44 + index * 20)
+        table = bytes.byteslice(start, packed).to_s
+        table = inflate(table, length) if packed < length
+        raise UnsupportedError, "damaged WOFF font" unless table.bytesize == length
+
+        entry = [tag, checksum, offset, length].pack("a4N3")
+        table += "\0".b * (-length % 4)
+        offset += table.bytesize
+        [entry, table]
+      end
+      [bytes.byteslice(4, 4), count, 0, 0, 0].pack("a4n4") + tables.map(&:first).join + tables.map(&:last).join
+    end
+    private_class_method :unwrap
+
+    # Stops at the length that the file names, because a small file could otherwise fill the memory.
+    def inflate(bytes, length)
+      table = "".b
+      stream = Zlib::Inflate.new
+      stream.inflate(bytes) do |part|
+        table << part
+        break if table.bytesize > length
+      end
+      table
+    rescue Zlib::Error
+      raise UnsupportedError, "damaged WOFF font"
+    ensure
+      stream&.close
+    end
+    private_class_method :inflate
 
     def collection_directory(bytes, index)
       count = bytes.byteslice(8, 4).to_s.unpack1("N")
@@ -1373,8 +1414,10 @@ module Glyphic
     signature = File.binread(path, 9).to_s
     if signature.start_with?("STARTFONT")
       BDF.load(path)
-    elsif signature.start_with?("\x00\x01\x00\x00", "true", "ttcf", "OTTO")
+    elsif signature.start_with?("\x00\x01\x00\x00", "true", "ttcf", "OTTO", "wOFF")
       TrueType.load(path, size: size || 16, antialias: antialias, index: index, axes: axes)
+    elsif signature.start_with?("wOF2")
+      raise UnsupportedError, "WOFF2 fonts are not supported; use the .woff or .ttf file of the font: #{path}"
     else
       raise UnsupportedError, "unknown font format: #{path}"
     end

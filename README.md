@@ -18,7 +18,7 @@ Glyphic loads BDF bitmap fonts and TrueType and OpenType outlines, measures UTF-
 ## Features
 
 - BDF bitmap font loading.
-- TrueType and OpenType (.ttf, .otf, .ttc) outline loading and rasterization.
+- TrueType and OpenType (.ttf, .otf, .ttc) outline loading and rasterization, also from the .woff files of websites.
 - Any weight or width of variable fonts.
 - Installed fonts by name on macOS and Linux.
 - A command that draws text into images and lists fonts.

@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Load WOFF fonts, the files of websites. WOFF2 fonts raise an error that says what to use instead.
+
 ## [0.8.1] - 2026-12-30
 
 - Print errors of the command also with `RUBYOPT=-W0`, which turns warnings off.

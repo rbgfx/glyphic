@@ -762,6 +762,33 @@ RSpec.describe Glyphic do
     end
   end
 
+  it "loads WOFF fonts, whose tables are packed or not" do
+    plain = ttf
+    count = plain.unpack1("n", offset: 4)
+    body = "".b
+    directory = Array.new(count) do |index|
+      tag, checksum, offset, length = plain.unpack("a4N3", offset: 12 + index * 16)
+      table = plain.byteslice(offset, length)
+      packed = [Zlib.deflate(table), table].min_by(&:bytesize)
+      start = 44 + count * 20 + body.bytesize
+      body << packed << "\0".b * (-packed.bytesize % 4)
+      [tag, start, packed.bytesize, length, checksum].pack("a4N4")
+    end.join
+    header = ["wOFF", plain.byteslice(0, 4), 44 + directory.bytesize + body.bytesize, count, 0, plain.bytesize].pack("a4a4Nn2N") + "\0".b * 24
+    woff = header + directory + body
+    Dir.mktmpdir do |folder|
+      fonts = { "a.ttf" => plain, "a.woff" => woff }.map { |name, bytes| File.join(folder, name).tap { |path| File.binwrite(path, bytes) } }
+      expect(fonts.map { |path| Glyphic.load(path, size: 20).render("A").bytes }.uniq.length).to eq(1)
+      expect(fonts.map { |path| Glyphic.load(path, size: 20).render("A").width }).to eq([20, 20])
+
+      long = woff.dup.tap { |bytes| bytes[44 + 12, 4] = [1 << 30].pack("N") }
+      { woff.byteslice(0, 20) => /truncated WOFF/, woff.byteslice(0, 60) => /truncated WOFF/, woff.byteslice(0, 44 + directory.bytesize + 5) => /damaged WOFF/, long => /damaged WOFF/, "wOF2abcdefg" => /WOFF2 fonts are not supported/ }.each do |bytes, message|
+        File.binwrite(path = File.join(folder, "b.woff"), bytes)
+        expect { Glyphic.load(path) }.to raise_error(Glyphic::UnsupportedError, message)
+      end
+    end
+  end
+
   describe "variable fonts" do
     def size_and_advance(font, character) = font.glyph(character).to_h.values_at(:bearing_x, :width, :height, :advance)
 
