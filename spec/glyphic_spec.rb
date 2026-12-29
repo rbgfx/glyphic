@@ -1843,7 +1843,10 @@ RSpec.describe Glyphic do
       font.draw(image, 0, 0, "\u05D0\u05B8\u05D1")
       expect(font.text_width("\u05D0\u05B8\u05D1")).to eq(12)
       expect((0...20).select { |x| image[x, 7][3].positive? }).to eq([0, 1, 2, 3, 6, 7, 8, 9])
-      expect(font.text_width("\u05B8\u05D0")).to eq(font.render("\u05B8\u05D0").width)
+      # The mark keeps its own height.
+      letter, mark = [[0, 6], [5, 1]].map { |bearing, width| Glyphic::Glyph.new(advance: 6, bearing_x: 0, bearing_y: bearing, width: width, height: 1, alpha: "\xFF".b * width) }
+      image = Glyphic::Font.new({ 0x05D0 => letter, 0x05B8 => mark }, line_height: 12, ascent: 8).render("\u05D0\u05B8")
+      expect((0...12).select { |y| (0...image.width).any? { |x| image[x, y][3].positive? } }).to eq([3, 8])
     end
   end
 
@@ -2011,6 +2014,8 @@ RSpec.describe Glyphic do
       font = load_ttf(size: 8, sbix: sbix("", apple(0, 0, "png ", png), ""))
       turned = font.render("A", angle: 90).crop(1, 0, 7, 8)
       expect([turned[3, 0], turned[3, 7]]).to eq([[255, 0, 0, 255], [0, 0, 255, 128]])
+      faded = [254, 128].map { |opacity| font.render("A", color: [0, 0, 0, opacity]).bytes.unpack("x3C" * 64).max }
+      expect(faded).to eq([254, 128])
       expect(font.draw(Tessel::Image.new(12, 12), 500, 500, "A", angle: 30).bytes).to eq("\0" * 576)
       outlined = font.draw(Tessel::Image.new(12, 12), 2, 2, "A", outline: "#00ff00")
       expect([outlined[1, 5], outlined[2, 5]]).to eq([[0, 255, 0, 255], [255, 0, 0, 255]])

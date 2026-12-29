@@ -211,11 +211,11 @@ RSpec.describe "The drawing of text" do
         def get_pixel(*) = nil
         def set_pixel(x, y, color) = (@pixels ||= {})[[x, y]] = color
       end
-      alpha = [0, 127, 128, 129, 255, 1]
+      alpha = [0, 127, 128, 129, 1, 255]
       font = Glyphic::Font.new({ 97 => Glyphic::Glyph.new(width: 3, height: 2, bearing_x: 1, bearing_y: 4, advance: 4, alpha: alpha.pack("C*")) }, line_height: 8, ascent: 6)
       target = surface.new
       font.draw(target, 2, 1, "a", color: "#ff0000")
-      expect(target.pixels).to eq([5, 3] => [255, 0, 0, 255], [3, 4] => [255, 0, 0, 255], [4, 4] => [255, 0, 0, 255])
+      expect(target.pixels).to eq([5, 3] => [255, 0, 0, 255], [3, 4] => [255, 0, 0, 255], [5, 4] => [255, 0, 0, 255])
 
       # A picture sets its own colors in the same way.
       picture = Tessel::Image.new(3, 2)
@@ -224,7 +224,7 @@ RSpec.describe "The drawing of text" do
       emoji = Glyphic::Glyph.new(width: 3, height: 2, bearing_x: 1, bearing_y: 4, advance: 4, alpha: alpha.pack("C*"), image: picture)
       target = surface.new
       Glyphic::Font.new({ 97 => emoji }, line_height: 8, ascent: 6).draw(target, 2, 1, "a")
-      expect(target.pixels.transform_values { |color| Tessel::Color.pack(color).bytes }).to eq([5, 3] => colors[2], [3, 4] => colors[3], [4, 4] => colors[4])
+      expect(target.pixels.transform_values { |color| Tessel::Color.pack(color).bytes }).to eq([5, 3] => colors[2], [3, 4] => colors[3], [5, 4] => colors[5])
     end
 
     it "keeps the colors of a turned and faded picture" do

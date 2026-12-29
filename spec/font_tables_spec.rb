@@ -193,10 +193,10 @@ RSpec.describe "The tables of font files" do
     def positions = [{ "wght" => 400 }, { "wght" => 900, "wdth" => 200 }, { "wght" => 100 }, { "wght" => 650, "wdth" => 75 }, { "wdth" => 163.5, "wght" => 333 }, { "wght" => 550, "wdth" => 130 }, { "wght" => 283, "wdth" => 80 }]
 
     # Numbers of points as steps in one or two bytes, and movements as nothing, one, or two bytes.
-    def packed_points(numbers)
+    def packed_points(numbers, most = 50)
       steps = [0, *numbers].each_cons(2).map { |one, other| other - one }
       count = numbers.length > 127 ? [numbers.length | 0x8000].pack("n") : [numbers.length].pack("C")
-      count + steps.each_slice(50).map { |run| run.max > 255 || random.rand(2).zero? ? [run.length - 1 | 128, *run].pack("Cn*") : [run.length - 1, *run].pack("C*") }.join
+      count + steps.each_slice(most).map { |run| run.max > 255 || (most == 50 && random.rand(2).zero?) ? [run.length - 1 | 128, *run].pack("Cn*") : [run.length - 1, *run].pack("C*") }.join
     end
 
     def packed_moves(moves)
@@ -463,10 +463,11 @@ RSpec.describe "The tables of font files" do
         first = listed == 300 ? 300 : 0
         points = zigzag(first + listed + 2, 4000) + zigzag(4, 3000)
         numbers = (first...first + listed).to_a
-        moves = [numbers.map { |number| number % 100 + 1 }, numbers.map { |number| -(number % 90) - 200 }]
+        moves = [numbers.map { |number| number % 100 + 1 }, numbers.map { |number| -(number % 50) - 200 }]
         [false, true].each do |shared|
           body = moves.map { |values| packed_moves(values) }.join
-          body = packed_points(numbers) + body unless shared
+          # Runs are up to 128 numbers long.
+          body = packed_points(numbers, 128) + body unless shared
           # The second of the shared places counts.
           head = [body.bytesize, shared ? 1 : 0x2001].pack("n2")
           variations = [shared ? 0x8001 : 1, 4 + head.bytesize].pack("n2") + head + (shared ? packed_points(numbers) : "") + body
@@ -571,8 +572,13 @@ RSpec.describe "The tables of font files" do
       end
     end
 
-    it "end a glyph in a subroutine of its own part" do
-      expect(draw(cff(["", start + number(-107) + "\x0a".b + number(99) + "\x07".b], locals: [[number(30) + "\x06".b + number(40) + "\x07\x0e".b]]))).to eq([corners])
+    it "end a glyph in a subroutine of another one" do
+      last = number(30) + "\x06".b + number(40) + "\x07\x0e".b
+      { locals: "\x0a".b, globals: "\x1d".b }.each do |kind, call|
+        codes = [number(-106) + call + number(99) + "\x07".b, last]
+        glyph = start + number(-107) + call + number(99) + "\x07".b
+        expect(draw(cff(["", glyph], kind => (kind == :locals ? [codes] : codes)))).to eq([corners]), kind.to_s
+      end
     end
 
     it "go through ten subroutines, but not through more" do
@@ -580,6 +586,10 @@ RSpec.describe "The tables of font files" do
       code = start + number(-107) + "\x0a".b
       expect(draw(cff(["", code], locals: [chain.call(10)]))).to eq([corners])
       refuse(/nested/, ["", code], locals: [chain.call(11)])
+      shared = ->(count) { chain.call(count).each_with_index.map { |bytes, index| index < count - 1 ? bytes[0...-1] + "\x1d".b : bytes } }
+      code = start + number(-107) + "\x1d".b
+      expect(draw(cff(["", code], globals: shared.call(10)))).to eq([corners])
+      refuse(/nested/, ["", code], globals: shared.call(11))
     end
 
     it "count subroutines from the middle of long lists" do
