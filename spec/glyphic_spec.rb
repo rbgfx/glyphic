@@ -797,6 +797,18 @@ RSpec.describe Glyphic do
       expect(size_and_advance(font, "B")).to eq([8, 24, 16, 16])
     end
 
+    it "places a composite glyph by the part that gives its metrics" do
+      square = ttf_square
+      composite = [-1, 0, 0, 1024, 1024, 3 | 512, 1, 0, 0].pack("s>9")
+      # The part moves its origin by 128 units and its advance width by 256 more, and so does the whole.
+      part = one_tuple([2, 1, 4, 1].pack("C4") + [0x41, 128, 384, 0x81].pack("Cs>2C"))
+      whole = one_tuple([2, 1, 1, 1].pack("C4") + [0x41, 128, 384, 0x81].pack("Cs>2C"))
+      font = variable_font({ wght: 800 }, glyf: square + composite, loca: [0, 0, square.bytesize, square.bytesize + 18].pack("N4"), gvar: gvar(["", part, whole]))
+
+      expect(size_and_advance(font, "A")).to eq([-2, 16, 16, 20])
+      expect(size_and_advance(font, "B")).to eq(size_and_advance(font, "A"))
+    end
+
     it "names the axes and their limits when a value does not fit" do
       expect { variable_font({ wdth: 75 }) }.to raise_error(ArgumentError, /no axis wdth.*wght \(400\.0 to 800\.0\)/)
       [300, 900, Float::NAN, "bold", nil].each { |weight| expect { variable_font({ wght: weight }) }.to raise_error(ArgumentError, /wght must be/) }
