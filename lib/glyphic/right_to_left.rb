@@ -66,7 +66,6 @@ module Glyphic
     def reorder(line, right)
       characters = line.chars
       levels = levels(characters.map { |character| classify(character) }, characters, right ? 1 : 0)
-      line[/\s*\z/].length.times { |index| levels[-1 - index] = right ? 1 : 0 }
       order = characters.each_index.to_a
       levels.max.to_i.downto(1) do |level|
         order = order.chunk_while { |first, second| (levels[first] >= level) == (levels[second] >= level) }

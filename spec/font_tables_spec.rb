@@ -1,33 +1,10 @@
 # frozen_string_literal: true
 
-require "tmpdir"
-
 # Writes tables with random contents in all of their forms, and compares fonts with the plain numbers behind the tables.
 RSpec.describe "The tables of font files" do
   let(:random) { Random.new(7) }
 
-  # Glyphs from 1 on belong to the characters from "A" on. A unit of the font is a pixel.
-  def load_font(glyph_count: 40, axes: nil, **tables)
-    tables = {
-      head: "\0".b * 18 + [1024].pack("n") + "\0".b * 30 + [1, 0].pack("n2"), hhea: [1, 0, 800, -224].pack("n2s>2") + "\0".b * 26 + [glyph_count].pack("n"),
-      maxp: [1, 0, glyph_count].pack("n3"), hmtx: [500, 0].pack("n2") * glyph_count, loca: "\0".b * 4 * (glyph_count + 1), glyf: "\0".b,
-      cmap: [0, 1, 3, 10, 12].pack("n4N") + [12, 0, 28, 0, 1, 65, 63 + glyph_count, 1].pack("n2N6")
-    }.merge(tables).compact
-    offset = 12 + tables.length * 16
-    records = tables.map { |tag, data| (tag.to_s.b + [0, offset, data.bytesize].pack("N3")).tap { offset += data.bytesize } }
-    Dir.mktmpdir do |directory|
-      path = File.join(directory, "font.ttf")
-      File.binwrite(path, ["\0\1\0\0".b, [tables.length, 0, 0, 0].pack("n4"), *records, *tables.values].join)
-      return Glyphic.load(path, size: 1024, axes: axes)
-    end
-  end
-
-  # Puts parts behind a head, which gets the position of each part.
-  def with_offsets(parts, head_size)
-    position = head_size
-    offsets = parts.map { |part| position.tap { position += part.bytesize } }
-    [yield(offsets), *parts].join
-  end
+  include FontFiles
 
   describe "for kerning" do
     # Glyphs with their numbers, in one of the two forms: a list, or ranges.
@@ -213,7 +190,7 @@ RSpec.describe "The tables of font files" do
       end
     end
 
-    def positions = [{ "wght" => 400 }, { "wght" => 900, "wdth" => 200 }, { "wght" => 100 }, { "wght" => 650, "wdth" => 75 }, { "wdth" => 163.5, "wght" => 333 }]
+    def positions = [{ "wght" => 400 }, { "wght" => 900, "wdth" => 200 }, { "wght" => 100 }, { "wght" => 650, "wdth" => 75 }, { "wdth" => 163.5, "wght" => 333 }, { "wght" => 550, "wdth" => 130 }, { "wght" => 283, "wdth" => 80 }]
 
     # Numbers of points as steps in one or two bytes, and movements as nothing, one, or two bytes.
     def packed_points(numbers)
@@ -317,7 +294,7 @@ RSpec.describe "The tables of font files" do
         rows = list[:rows].map { |row| row.first(list[:words]).pack("#{large}*") + row.drop(list[:words]).pack("#{small}*") }
         [rows.length, list[:words] | (list[:large] ? 0x8000 : 0), list[:regions].length, *list[:regions]].pack("n*") + rows.join
       end
-      with_offsets([[2, regions.length].pack("n2") + regions.map { |around| fixed(around.flatten) }.join, *bodies], 8 + lists.length * 4) do |first, *offsets|
+      with_offsets([[regions[0].length, regions.length].pack("n2") + regions.map { |around| fixed(around.flatten) }.join, *bodies], 8 + lists.length * 4) do |first, *offsets|
         [1, first, lists.length, *offsets].pack("nNnN*")
       end
     end
@@ -351,7 +328,7 @@ RSpec.describe "The tables of font files" do
         entries[4] = [0xffff, 0xffff] if size == 4
         [entries, [form, size - 1 << 4 | bits - 1].pack("C2") + [entries.length].pack(form.zero? ? "n" : "N") + entries.map { |list, row| [list << bits | row].pack("N")[-size..] }.join]
       end
-      maps.zip(positions).each do |(entries, map), axes|
+      positions.zip(maps.cycle).each do |axes, (entries, map)|
         font = load_font(axes: axes, fvar: fvar, glyf: nil, loca: nil, CFF2: empty_cff2, HVAR: [1, 0, 20, map ? 20 + data.bytesize : 0, 0, 0].pack("n2N4") + data + map.to_s)
         wanted = (1..39).map do |glyph|
           list, row = entries ? entries[[glyph, 29].min] : [0, glyph]
@@ -431,11 +408,177 @@ RSpec.describe "The tables of font files" do
           points << [points.last[0] + steps[pick[number]], points.last[1]]
           points << [points.last[0], points.last[1] - 1500]
           drawn = font.draw(Glyphic::Contours.new, 0, 0, [64 + number].pack("U")).to_a
-          expect(drawn.length).to eq(1)
+          expect(drawn.map(&:length)).to eq([5])
           expect(drawn[0].flatten.zip(points.flat_map { |left, top| [left, font.ascent - top] }).map { |one, other| (one - other).abs }.max).to be < 0.001
         end
       end
     end
 
+    # A CFF2 table with a glyph after ".notdef", without private data, and with one change at the maximum of both axes.
+    def cff2(code, globals: [], region: [[0, 1, 1], [0, 0, 0]])
+      variations = store([region], [{ large: false, words: 1, regions: [0], rows: [[0]] }]).then { |data| [data.bytesize].pack("n") + data }
+      parts = [index(["", code]), index([""]), variations]
+      shared = index(globals)
+      starts = parts.each_with_object([5 + 19 + shared.bytesize]) { |part, all| all << all.last + part.bytesize }
+      [2, 0, 5, 19].pack("C3n") + [29, starts[0], 17, 29, starts[1], 12, 36, 29, starts[2], 24].pack("CNCCNC2CNC") + shared + parts.join
+    end
+
+    def load_cff2(...) = load_font(axes: { wght: 900 }, fvar: fvar, glyf: nil, loca: nil, CFF2: cff2(...))
+
+    it "use the first data and whole subroutines for CFF2 glyphs of a font without private data" do
+      # The subroutine ends with a number in five bytes, and the glyph draws with it.
+      code = number(10) + number(20) + number(100) + number(200) + number(2) + [16, 21].pack("C2") + number(-107) + "\x1d\x06".b + number(9) + "\x07".b
+      font = load_cff2(code, globals: [number(7.5)])
+      expect(font.glyph("A").advance).to eq(500)
+      expect(font.draw(Glyphic::Contours.new, 0, 0, "A").to_a).to eq([[[110, 580], [117.5, 580], [117.5, 571]]])
+    end
+
+    it "refuse blends without enough whole numbers, and regions of other axes" do
+      blends = [number(5) + number(1), number(5) + number(0), number(5) + number(6) + number(1.5), ""]
+      blends.each { |code| expect { load_cff2(code + "\x10".b).glyph("A") }.to raise_error(Glyphic::UnsupportedError, "invalid CFF charstring"), code.inspect }
+      expect { load_cff2("", region: [[0, 1, 1]]).glyph("A") }.to raise_error(Glyphic::UnsupportedError, "invalid font variations")
+    end
+
+    it "refuse a gvar table of a font with other axes, or without a place for a change" do
+      gvar = ->(axes, glyph) { [1, 0, axes, 0, 28, 2, 1, 32].pack("n4Nn2N") + [0, 0, glyph.bytesize].pack("N3") + glyph }
+      glyph = [1, 0, 0, 0, 0, 0, 0].pack("n7") + "\1\0\0\0\0\0".b
+      load = ->(table) { load_font(axes: { wght: 900 }, fvar: fvar, gvar: table, glyf: glyph, loca: [0, 0, *[20] * 39].pack("N*")).glyph("A") }
+      expect { load.call(gvar.call(1, "")) }.to raise_error(Glyphic::UnsupportedError, "invalid gvar table")
+      expect { load.call(gvar.call(2, [1, 8, 0, 3].pack("n4"))) }.to raise_error(Glyphic::UnsupportedError, "invalid gvar table")
+    end
+
+    it "bend each axis by its own part of an avar table" do
+      bends = [[[-1, -1], [0, 0], [0.5, 0.25], [1, 1]], [[-1, -1], [0, 0], [0.5, 0.75], [1, 1]]]
+      avar = [1, 0, 0, 2].pack("n4") + bends.map { |pairs| [pairs.length].pack("n") + fixed(pairs.flatten) }.join
+      list = { large: false, words: 2, regions: [0, 1], rows: [[1000, 10_000]] * 40 }
+      table = [1, 0, 20, 0, 0, 0].pack("n2N4") + store([[[0, 1, 1], [0, 0, 0]], [[0, 0, 0], [0, 1, 1]]], [list])
+      load = ->(data) { load_font(axes: { wght: 650, wdth: 150 }, fvar: fvar, avar: data, glyf: nil, loca: nil, CFF2: empty_cff2, HVAR: table) }
+      expect(load.call(avar).glyph("A").advance).to eq(500 + 250 + 7500)
+      expect { load.call([2].pack("n") + avar.byteslice(2..)) }.to raise_error(Glyphic::UnsupportedError, "avar version 2 is not supported")
+    end
+
+    it "take the numbers of an axis with four digits, also if the default is one of its ends" do
+      # 1.6 and 1.2347 are a little larger or smaller in the font.
+      ends = { "AAAA" => [65_536, 65_536, 104_858], "BBBB" => [0, 80_917, 80_917] }
+      fvar = [1, 0, 16, 2, 2, 20, 0, 12].pack("n8") + ends.map { |tag, values| [tag, *values, 0, 256].pack("a4N3n2") }.join
+      load = ->(axes) { load_font(axes: axes, fvar: fvar, glyf: nil, loca: nil, CFF2: empty_cff2) }
+      expect(load.call({ AAAA: 1.6, BBBB: 1.2347 }).glyph("A").advance).to eq(500)
+      expect(load.call({ AAAA: 1, BBBB: 0 }).glyph("A").advance).to eq(500)
+      expect { load.call({ AAAA: 1.61 }) }.to raise_error(ArgumentError, "AAAA must be a number from 1.0 to 1.6")
+      expect { load.call({ BBBB: 1.2348 }) }.to raise_error(ArgumentError, "BBBB must be a number from 0.0 to 1.2347")
+    end
+  end
+
+  describe "for outlines of a CFF table" do
+    def list(items, size = 2)
+      return "\0\0".b if items.empty?
+
+      offsets = items.each_with_object([1]) { |item, all| all << all.last + item.bytesize }
+      [items.length, size].pack("nC") + offsets.map { |offset| [offset].pack("N")[-size..] }.join + items.join
+    end
+
+    def number(value) = [28, value].pack("Cs>")
+
+    # Each part of the font has private data with its subroutines. A font with a choice of them has it as a list.
+    def cff(glyphs, globals: [], locals: [nil], select: nil, top: "", private_operands: nil, last: "")
+      parts = [list(glyphs), *locals.flat_map { |codes| codes ? [number(4) + "\x13".b, list(codes)] : ["", ""] }]
+      build = lambda do |start|
+        starts = parts.each_with_object([start]) { |part, all| all << all.last + part.bytesize }
+        privates = starts.drop(1).each_slice(2).first(locals.length).zip(locals).map { |(place, _), codes| codes ? [29, 4, 29, place, 18].pack("CNCNC") : private_operands.to_s.b }
+        fonts = list(privates)
+        choice = select ? [29, starts.last, 12, 36, 29, starts.last + fonts.bytesize, 12, 37].pack("CNC2CNC2") : privates[0]
+        choice = [29, starts.last, 12, 36].pack("CNC2") if select == ""
+        [[29, starts[0], 17].pack("CNC") + choice + top, parts.join + fonts + select.to_s.b]
+      end
+      head = [1, 0, 4, 1].pack("C4") + list(["Test"])
+      rest = list([]) + list(globals)
+      start = head.bytesize + list([build.call(0)[0]]).bytesize + rest.bytesize
+      top_bytes, body = build.call(start)
+      head + list([top_bytes]) + rest + body + last
+    end
+
+    def draw(table, character = "A") = load_font(glyph_count: 4, glyf: nil, loca: nil, "CFF ": table).draw(Glyphic::Contours.new, 0, 0, character).to_a.map { |points| points.map { |x, y| [x, 800 - y] } }
+
+    def refuse(message, *arguments, **options) = expect { draw(cff(*arguments, **options)) }.to(raise_error(Glyphic::UnsupportedError, message))
+
+    let(:start) { number(10) + number(20) + "\x15".b }
+    let(:triangle) { start + number(30) + "\x06".b + number(40) + "\x07".b }
+    let(:corners) { [[10, 20], [40, 20], [40, 60]] }
+
+    it "read the subroutines that all glyphs share" do
+      call = number(-107) + "\x1d".b
+      expect(draw(cff(["", start + call + number(40) + "\x07".b], globals: [number(30) + "\x06\x0b".b]))).to eq([corners])
+      # A glyph can also end in a subroutine.
+      expect(draw(cff(["", start + call + number(99) + "\x07".b], globals: [number(30) + "\x06".b + number(40) + "\x07\x0e".b]))).to eq([corners])
+      refuse(/nested/, ["", call], globals: [call])
+    end
+
+    it "go through ten subroutines, but not through more" do
+      chain = ->(count) { Array.new(count) { |index| number(index - 106) + "\x0a".b }[0...-1] + [number(30) + "\x06".b + number(40) + "\x07".b] }
+      code = start + number(-107) + "\x0a".b
+      expect(draw(cff(["", code], locals: [chain.call(10)]))).to eq([corners])
+      refuse(/nested/, ["", code], locals: [chain.call(11)])
+    end
+
+    it "count subroutines from the middle of long lists" do
+      { 33_899 => 1131, 33_900 => 32_768 }.each do |count, middle|
+        locals = [Array.new(count, "")]
+        locals[0][0] = number(30) + "\x06".b + number(40) + "\x07".b
+        expect(draw(cff(["", start + number(-middle) + "\x0a".b], locals: locals))).to eq([corners]), count.to_s
+      end
+    end
+
+    it "choose the part of the font for each glyph" do
+      code = start + number(-107) + "\x0a".b + number(40) + "\x07".b
+      locals = [30, 50].map { |length| [number(length) + "\x06".b] }
+      ["\0\0\0\1\0".b, [3, 3, 0, 0, 2, 1, 3, 0, 4].pack("CnnCnCnCn")].each do |select|
+        table = cff([code] * 4, locals: locals, select: select)
+        expect(%w[A B C].map { |character| draw(table, character)[0][1][0] }).to eq([40, 60, 40])
+      end
+      # One part needs no choice.
+      expect(draw(cff([code] * 2, locals: locals.first(1), select: ""))).to eq([corners])
+      refuse("invalid CFF font selection", [code] * 2, locals: locals, select: "\3\0\0\0\4".b)
+      refuse("unsupported CFF font selection", [code] * 2, locals: locals, select: "\1\0\0\0\4".b)
+    end
+
+    it "take the numbers of a dictionary in all forms, and ignore what they do not need" do
+      # A real number, and an operator of two bytes whose second one alone would be another operator.
+      expect(draw(cff(["", triangle], top: [30, 0x12, 0x1f, 12, 17].pack("C*")))).to eq([corners])
+      expect(draw(cff(["", triangle], top: number(2) + "\x0c\x06".b))).to eq([corners])
+      # Private data without a place.
+      ["", "\x12".b, number(5) + "\x12".b].each { |operands| expect(draw(cff(["", triangle], private_operands: operands))).to eq([corners]) }
+    end
+
+    it "are refused with a reason if the font is damaged" do
+      refuse("invalid CFF glyph index", [triangle])
+      refuse("unsupported CFF charstring type", ["", triangle], top: number(1) + "\x0c\x06".b)
+      [25, 31, 255].each { |byte| refuse("invalid CFF number", ["", triangle], top: [byte, 0, 0, 0, 0].pack("C*")) }
+      refuse("invalid CFF dictionary", ["", triangle], top: "\x11".b)
+      [0, 5].each do |size|
+        table = cff(["", triangle])
+        table.setbyte(table.index("\2\2\0\1\0\1".b) + 1, size)
+        expect { draw(table) }.to raise_error(Glyphic::UnsupportedError, "invalid CFF index")
+      end
+      # Calls without subroutines, without a number, and with a part of one. A blend belongs into a variable font.
+      call = number(-107) + "\x0a".b
+      refuse("invalid CFF subroutine", ["", call])
+      refuse("invalid CFF subroutine", ["", call], locals: [[]])
+      refuse("invalid CFF subroutine", ["", "\x0a".b], locals: [[triangle]])
+      refuse("invalid CFF subroutine", ["", [255, -7_012_352, 10].pack("Cl>C")], locals: [[triangle] * 2])
+      refuse("invalid CFF charstring", ["", number(5) + number(6) + number(1) + "\x10".b])
+    end
+
+    it "have the same curves at every place" do
+      curve = [0, 80, 90, 0, 0, -80].sum("".b) { |value| number(value) } + "\x08".b
+      here, there = [[0, 0], [500, 300]].map { |x, y| draw(cff(["", number(x) + number(y) + "\x15".b + curve]))[0] }
+      expect(here.length).to be > 20
+      expect(there.flatten.zip(here.flat_map { |x, y| [x + 500, y + 300] }).map { |one, other| (one - other).abs }.max).to be < 1e-6
+    end
+
+    it "close a bow of two curves that goes as far across as up in the direction of the last one" do
+      values = [1, 2, 3, 4, 5, 6, 7, 8, 9, 5]
+      bow = draw(cff(["", start + values.sum("".b) { |value| number(value) } + number(3) + "\x0c\x25".b + number(90) + "\x06".b]))[0]
+      expect(bow.last(2)).to eq([[10, 48], [100, 48]])
+    end
   end
 end

@@ -222,7 +222,7 @@ module Glyphic
         File.binread(source)
       end
       lines = text.b.lines.map(&:strip)
-      raise ArgumentError, "not a BDF font" unless lines.first == "STARTFONT 2.1" || lines.first&.start_with?("STARTFONT")
+      raise ArgumentError, "not a BDF font" unless lines.first&.start_with?("STARTFONT")
 
       ascent = lines.find { |line| line.start_with?("FONT_ASCENT") }&.split&.last.to_i
       descent = lines.find { |line| line.start_with?("FONT_DESCENT") }&.split&.last.to_i

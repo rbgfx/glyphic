@@ -121,6 +121,22 @@ RSpec.describe "Text from right to left" do
     end
     vowels = { "\u064C" => 0xFC5E, "\u064D" => 0xFC5F, "\u064E" => 0xFC60, "\u064F" => 0xFC61, "\u0650" => 0xFC62 }
     vowels.each { |vowel, shape| expect(["#{beh}#{vowel}\u0651", "#{beh}\u0651#{vowel}"].map { |text| drawn(text).codepoints }).to eq([[0xFE8F, shape]] * 2) }
+    # Marks of both letters come together in any order when lam and alef become one. The last shape of the block is one of theirs.
+    expect(drawn("#{beh}\u0644\u0651\u0627#{fatha}").codepoints).to eq([0xFEFC, 0xFC60, 0xFE91])
+  end
+
+  it "keeps the side of a paragraph for a line that starts with a letter of the other direction" do
+    alef = "\u05D0"
+    lines = ->(text) { Glyphic::Layout.paragraphs(text, font, drawn: false, width: 24, wrap: :word).flatten }
+    expect(lines.call("#{alef}#{alef} ab#{alef}")).to eq(["#{alef}#{alef}", "\u200Fab#{alef}"])
+    expect(lines.call("ab #{alef}#{alef}c")).to eq(["ab", "\u200E#{alef}#{alef}c"])
+  end
+
+  it "ignores all brackets of a line with more than 63 open ones" do
+    { 63 => true, 64 => false }.each do |count, paired|
+      line = drawn("a\u05D0#{"(" * count}\u05D1#{")" * count}c")
+      expect(line).to eq(paired ? "a#{"(" * count}\u05D1#{")" * count}\u05D0c" : "a\u05D1#{")" * count}\u05D0#{")" * count}c"), count.to_s
+    end
   end
 
   it "keeps letters and marks apart if the font has no shape for both" do

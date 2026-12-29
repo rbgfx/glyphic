@@ -851,8 +851,8 @@ RSpec.describe Glyphic do
       end
       name = [0, names.length, 6 + names.length * 12].pack("n3") + records.join + names.map(&:last).join
       style = [0, 0, weight, 5].pack("n4") + "\0" * 54 + [italic ? 1 : 0].pack("n")
-      tables = { fvar: fvar(styles.values), gvar: gvar(["", wider, ""]) } unless styles.empty?
-      ttf(base: base, name: name, "OS/2": style, hmtx: [advance, 0].pack("n2") * 3, **tables)
+      tables = { fvar: fvar(styles.values), gvar: gvar(["", wider, ""]), **tables } unless styles.empty?
+      ttf(base: base, **{ name: name, "OS/2": style, hmtx: [advance, 0].pack("n2") * 3, **tables })
     end
 
     def advance(...) = Glyphic.system_font(...).text_width("A")
@@ -891,17 +891,59 @@ RSpec.describe Glyphic do
       expect(Glyphic.system_fonts(text: "Aあ")).not_to include("Spec Sans Bold")
     end
 
+    it "leaves out damaged fonts, and damaged names" do
+      File.binwrite("#{fonts}/a.ttf", face("Spec Sans", "Spec Sans", advance: 100))
+      File.binwrite("#{fonts}/nameless.ttf", ttf)
+      File.binwrite("#{fonts}/headless.ttf", face("Headless", "Headless", advance: 100, head: nil))
+      File.binwrite("#{fonts}/mapless.ttf", face("Mapless", "Mapless", advance: 100, maxp: nil))
+      ["\0\0".b, [0, 9, 114].pack("n3") + "\0".b * 80].each_with_index { |name, index| File.binwrite("#{fonts}/name#{index}.ttf", face("", "", advance: 100, name: name)) }
+      # The first name lies behind the end of the table.
+      name = [0, 3, 42, 3, 1, 0, 4, 2, 999, 3, 1, 0, 1, 2, 0, 3, 1, 0, 4, 2, 2].pack("n*") + "AB".encode("UTF-16BE").b
+      File.binwrite("#{fonts}/place.ttf", face("", "", advance: 300, name: name))
+
+      installed = Glyphic.system_fonts
+      expect(installed).to include("Spec Sans", "Mapless", "B")
+      expect(installed).not_to include("Headless", "", nil)
+      expect(Glyphic.system_fonts(text: "A")).to include("Spec Sans", "B")
+      expect(Glyphic.system_fonts(text: "A")).not_to include("Mapless")
+      expect(advance("A", size: 1024)).to eq(300)
+    end
+
+    it "lists a font by its name for Windows rather than by the one for old Macintosh computers" do
+      records = [[1, 0, 0, 4, 3, 0], [3, 1, 0, 4, 4, 3], [1, 0, 0, 1, 3, 0]]
+      File.binwrite("#{fonts}/a.ttf", face("", "", advance: 100, name: [0, 3, 42].pack("n3") + records.flatten.pack("n*") + "Old".b + "明朝".encode("UTF-16BE").b))
+      expect(Glyphic.system_fonts).to include("明朝")
+      expect(Glyphic.system_fonts).not_to include("Old")
+      expect(advance("old", size: 1024)).to eq(100)
+    end
+
+    it "takes the numbers of a named style for all axes" do
+      # Both axes end a little away from a number with four digits.
+      ends = { "AAAA" => [65_536, 65_536, 104_858], "BBBB" => [0, 0, 80_917] }
+      axes = [1, 0, 16, 2, 2, 20, 1, 12].pack("n8") + ends.map { |tag, values| [tag, *values, 0, 256].pack("a4N3n2") }.join + [256, 0, 104_858, 80_917].pack("n2N2")
+      File.binwrite("#{fonts}/a.ttf", face("Two", "Two Plain", advance: 100, styles: { "Wide" => 400 }, fvar: axes, gvar: [1, 0, 2, 0, 0, 0, 1, 20].pack("n4Nn2N")))
+      expect(advance("Two Wide", size: 1024)).to eq(100)
+    end
+
     it "prefers an upright face to an italic one, then the regular weight, and then the regular width" do
       # The other bits of the style stand for bold, an underline, and more.
-      better_first = [[400, 3, 0], [300, 5, 0], [600, 5, 32], [600, 7, 0], [400, 5, 1]]
-      pairs = better_first.each_cons(2).flat_map { |better, worse| [{ better => 100, worse => 200 }, { worse => 200, better => 100 }] }
+      better_first = [[400, 5, 0], [400, 4, 0], [400, 3, 0], [401, 5, 0], [300, 5, 0], [600, 5, 32], [600, 7, 0], [400, 5, 1]]
+      pairs = [*better_first.each_cons(2), [[400, 3, 0], [399, 5, 0]]].flat_map { |better, worse| [{ better => 100, worse => 200 }, { worse => 200, better => 100 }] }
       pairs.each_with_index do |pair, number|
         pair.each_with_index do |((weight, width, style), advance), index|
           table = [0, 0, weight, width].pack("n4") + "\xFF".b * 54 + [style].pack("n")
           File.binwrite("#{fonts}/#{number}#{index}.ttf", face("Pair #{number}", "Face #{number} #{index}", advance: advance, "OS/2": table))
         end
       end
-      expect(pairs.each_index.map { |number| advance("Pair #{number}", size: 1024) }).to eq([100] * 8)
+      expect(pairs.each_index.map { |number| advance("Pair #{number}", size: 1024) }).to eq([100] * 16)
+    end
+
+    it "takes a font that does not name its style for an upright regular one" do
+      { "a" => nil, "b" => [400, 5, 0], "c" => [400, 4, 0] }.each_with_index do |(file, style), index|
+        style &&= [0, 0, *style.first(2)].pack("n4") + "\0".b * 56
+        File.binwrite("#{fonts}/#{file}.ttf", face("Spec Sans", "Face #{index}", advance: 100 + index, "OS/2": style))
+      end
+      expect(advance("Spec Sans", size: 1024)).to eq(100)
     end
 
     it "selects the face of a collection" do
@@ -911,6 +953,12 @@ RSpec.describe Glyphic do
 
       expect(advance("明朝", size: 1024)).to eq(200)
       expect(advance("明朝 Light", size: 1024)).to eq(100)
+    end
+
+    it "finds all faces of a large collection" do
+      faces = (1..5).each_with_object([]) { |number, all| all << face("Set", "Set #{number}", advance: number * 100, base: 32 + all.sum(&:bytesize)) }
+      File.binwrite("#{fonts}/f.ttc", "ttcf".b + [0x10000, 5, *faces.each_index.map { |index| 32 + faces.first(index).sum(&:bytesize) }].pack("N*") + faces.join)
+      expect((1..5).map { |number| advance("Set #{number}", size: 1024) }).to eq([100, 200, 300, 400, 500])
     end
   end
 
