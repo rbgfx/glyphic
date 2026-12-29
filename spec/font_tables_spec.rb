@@ -457,6 +457,58 @@ RSpec.describe "The tables of font files" do
       expect { load.call([2].pack("n") + avar.byteslice(2..)) }.to raise_error(Glyphic::UnsupportedError, "avar version 2 is not supported")
     end
 
+    it "move many listed points, with numbers in one or two bytes" do
+      [1, 126, 127, 128, 129, 300].each do |listed|
+        # The first contour has the listed points, and the last one stays.
+        first = listed == 300 ? 300 : 0
+        points = zigzag(first + listed + 2, 4000) + zigzag(4, 3000)
+        numbers = (first...first + listed).to_a
+        moves = [numbers.map { |number| number % 100 + 1 }, numbers.map { |number| -(number % 90) - 200 }]
+        [false, true].each do |shared|
+          body = moves.map { |values| packed_moves(values) }.join
+          body = packed_points(numbers) + body unless shared
+          # The second of the shared places counts.
+          head = [body.bytesize, shared ? 1 : 0x2001].pack("n2")
+          variations = [shared ? 0x8001 : 1, 4 + head.bytesize].pack("n2") + head + (shared ? packed_points(numbers) : "") + body
+          offsets = [0, 0, variations.bytesize].pack("N*")
+          gvar = [1, 0, 2, 2, 32, 2, 1, 40].pack("n4Nn2N") + offsets + fixed([-1, 0, 1, 0]) + variations
+          steps = points.transpose.map { |values| [values[0], *values.each_cons(2).map { |one, other| other - one }].pack("s>*") }
+          glyph = [2, 0, 0, 0, 0].pack("s>5") + [points.length - 5, points.length - 1, 0].pack("n3") + "\1" * points.length + steps.join
+          font = load_font(glyph_count: 2, axes: { wght: 900 }, fvar: fvar, gvar: gvar, glyf: glyph, loca: [0, 0, glyph.bytesize].pack("N*"))
+
+          moved = follow(points, [(0...points.length - 4).to_a], numbers.zip(moves.transpose).to_h)
+          wanted = points.each_with_index.map { |point, number| point.zip(moved.fetch(number, [0, 0])).map(&:sum) }
+          drawn = font.draw(Glyphic::Contours.new, 0, 0, "A").to_a
+          expect(drawn.map(&:length)).to eq([points.length - 4, 4])
+          expect(drawn.flatten.zip(wanted.flat_map { |x, y| [x, font.ascent - y] }).map { |one, other| (one - other).abs }.max).to be < 0.001, "#{listed} #{shared}"
+        end
+      end
+    end
+
+    it "keep an axis without places in the avar table, and refuse numbers of changes that are not there" do
+      list = { large: false, words: 2, regions: [0, 1], rows: [[1000, 10_000]] * 2 }
+      changes = store([[[0, 1, 1], [0, 0, 0]], [[0, 0, 0], [0, 1, 1]]], [list])
+      load = lambda do |data = changes, map = nil, **tables|
+        table = [1, 0, 20, map ? 20 + data.bytesize : 0, 0, 0].pack("n2N4") + data + map.to_s
+        load_font(axes: { wght: 650, wdth: 150 }, fvar: fvar, glyf: nil, loca: nil, CFF2: empty_cff2, HVAR: table, **tables).glyph("A").advance
+      end
+      avar = [1, 0, 0, 2, 0, 3].pack("n6") + fixed([-1, -1, 0, 0, 1, 0.5])
+      expect([load.call, load.call(avar: avar)]).to eq([500 + 500 + 5000, 500 + 500 + 2500])
+
+      invalid = [Glyphic::UnsupportedError, "invalid font variations"]
+      expect { load.call([2].pack("n") + changes.byteslice(2..)) }.to raise_error(*invalid)
+      expect { load.call(changes.sub([2, 2, 2, 0, 1].pack("n5"), [1, 2, 2, 0, 1].pack("n5"))) }.to raise_error(*invalid)
+      expect { load.call(changes.sub([2, 2, 2, 0, 1].pack("n5"), [2, 3, 2, 0, 1].pack("n5"))) }.to raise_error(*invalid)
+      # One of 65535 lists is not the sign for no change.
+      map = ->(*pairs) { [0, 3 << 4 | 15, pairs.length].pack("C2n") + pairs.flatten.pack("n*") }
+      expect(load.call(changes, map.call([0, 0], [0xffff, 0xffff]))).to eq(500)
+      expect(load.call(changes, map.call)).to eq(500)
+      [[0xffff, 0], [0, 0xffff]].each { |pair| expect { load.call(changes, map.call([0, 0], pair)) }.to raise_error(*invalid) }
+      # A glyph asks for a list before the first one.
+      code = number(-1) + "\x0f".b + number(10) + number(20) + number(1) + number(1) + number(2) + [16, 21].pack("C2")
+      expect { load_cff2(code).glyph("A") }.to raise_error(*invalid)
+    end
+
     it "take the numbers of an axis with four digits, also if the default is one of its ends" do
       # 1.6 and 1.2347 are a little larger or smaller in the font.
       ends = { "AAAA" => [65_536, 65_536, 104_858], "BBBB" => [0, 80_917, 80_917] }
@@ -511,6 +563,16 @@ RSpec.describe "The tables of font files" do
       # A glyph can also end in a subroutine.
       expect(draw(cff(["", start + call + number(99) + "\x07".b], globals: [number(30) + "\x06".b + number(40) + "\x07\x0e".b]))).to eq([corners])
       refuse(/nested/, ["", call], globals: [call])
+    end
+
+    it "read each whole number in its shortest form" do
+      [[140, 1], [32, -107], [246, 107], [[247, 0], 108], [[250, 255], 1131], [[251, 0], -108], [[254, 255], -1131]].each do |bytes, value|
+        expect(draw(cff(["", start + [*bytes].pack("C*") + "\x06".b + number(40) + "\x07".b]))).to eq([[[10, 20], [10 + value, 20], [10 + value, 60]]]), value.to_s
+      end
+    end
+
+    it "end a glyph in a subroutine of its own part" do
+      expect(draw(cff(["", start + number(-107) + "\x0a".b + number(99) + "\x07".b], locals: [[number(30) + "\x06".b + number(40) + "\x07\x0e".b]]))).to eq([corners])
     end
 
     it "go through ten subroutines, but not through more" do

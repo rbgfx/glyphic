@@ -578,6 +578,7 @@ RSpec.describe Glyphic do
     expect(starts.call("文文、文文文、", 45)).to eq([[5, 17, 28, 40], [5, 15, 25]])
     expect(starts.call("a b c a b c", 60, max_lines: 1).first.first(2)).to eq([5, 25])
     expect(starts.call("abc abc", 45)).to eq([[5, 15, 25], [5, 15, 25]])
+    expect(starts.call("a b c abc", 51)).to eq([[5, 25, 46], [5, 15, 25]]).or eq([[5, 26, 46], [5, 15, 25]])
     expect(starts.call(" a b c", 40)).to eq([[15, 35], [5]])
     expect { font.draw(Tessel::Image.new(9, 9), 0, 0, "a", align: :justify) }.to raise_error(ArgumentError, /:justify in draw_text_box/)
   end
@@ -932,9 +933,10 @@ RSpec.describe Glyphic do
     it "takes the numbers of a named style for all axes" do
       # Both axes end a little away from a number with four digits.
       ends = { "AAAA" => [65_536, 65_536, 104_858], "BBBB" => [0, 0, 80_917] }
-      axes = [1, 0, 16, 2, 2, 20, 1, 12].pack("n8") + ends.map { |tag, values| [tag, *values, 0, 256].pack("a4N3n2") }.join + [256, 0, 104_858, 80_917].pack("n2N2")
-      File.binwrite("#{fonts}/a.ttf", face("Two", "Two Plain", advance: 100, styles: { "Wide" => 400 }, fvar: axes, gvar: [1, 0, 2, 0, 0, 0, 1, 20].pack("n4Nn2N")))
-      expect(advance("Two Wide", size: 1024)).to eq(100)
+      # The number of the second axis would be too small for the first one.
+      axes = [1, 0, 16, 2, 2, 20, 2, 12].pack("n8") + ends.map { |tag, values| [tag, *values, 0, 256].pack("a4N3n2") }.join + [256, 0, 104_858, 80_917, 257, 0, 104_858, 32_768].pack("n2N2n2N2")
+      File.binwrite("#{fonts}/a.ttf", face("Two", "Two Plain", advance: 100, styles: { "Wide" => 400, "Half" => 400 }, fvar: axes, gvar: [1, 0, 2, 0, 0, 0, 1, 20].pack("n4Nn2N")))
+      expect(["Two Wide", "Two Half"].map { |name| advance(name, size: 1024) }).to eq([100, 100])
     end
 
     it "prefers an upright face to an italic one, then the regular weight, and then the regular width" do
@@ -1841,6 +1843,7 @@ RSpec.describe Glyphic do
       font.draw(image, 0, 0, "\u05D0\u05B8\u05D1")
       expect(font.text_width("\u05D0\u05B8\u05D1")).to eq(12)
       expect((0...20).select { |x| image[x, 7][3].positive? }).to eq([0, 1, 2, 3, 6, 7, 8, 9])
+      expect(font.text_width("\u05B8\u05D0")).to eq(font.render("\u05B8\u05D0").width)
     end
   end
 
@@ -2008,6 +2011,7 @@ RSpec.describe Glyphic do
       font = load_ttf(size: 8, sbix: sbix("", apple(0, 0, "png ", png), ""))
       turned = font.render("A", angle: 90).crop(1, 0, 7, 8)
       expect([turned[3, 0], turned[3, 7]]).to eq([[255, 0, 0, 255], [0, 0, 255, 128]])
+      expect(font.draw(Tessel::Image.new(12, 12), 500, 500, "A", angle: 30).bytes).to eq("\0" * 576)
       outlined = font.draw(Tessel::Image.new(12, 12), 2, 2, "A", outline: "#00ff00")
       expect([outlined[1, 5], outlined[2, 5]]).to eq([[0, 255, 0, 255], [255, 0, 0, 255]])
     end
